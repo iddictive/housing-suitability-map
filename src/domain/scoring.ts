@@ -22,10 +22,10 @@ import {
   expandBoundsMeters,
   latLngToMeters,
   metersPerDegreeLngForBounds,
-  pointInLatLngRing,
   pointInPolygon,
   pointToSegmentDistanceSquared,
   renderedCellSizeForBounds,
+  sanitizePolygonHoles,
   simplifyPolygonRingMeters,
   simplifyPolylineMeters,
   smoothstep,
@@ -1105,18 +1105,24 @@ const clipAndPrepareLandAreas = (
     if (
       boundsContainBounds(clipBounds, bbox) &&
       area.points.length <= 360 &&
-      (!area.holes || area.holes.length <= 4)
+      (!area.holes || area.holes.length === 0)
     ) {
       out.push(area)
       continue
     }
 
-    const clippedOuter = clipPolygonToBounds(area.points, clipBounds)
+    const clippedOuter =
+      boundsContainBounds(clipBounds, bbox) && area.points.length <= 360
+        ? area.points
+        : clipPolygonToBounds(area.points, clipBounds)
     if (clippedOuter.length < 3) continue
-    const simpOuter = simplifyPolygonRingMeters(clippedOuter, 10, bounds)
+    const simpOuter =
+      clippedOuter === area.points
+        ? clippedOuter
+        : simplifyPolygonRingMeters(clippedOuter, 10, bounds)
     if (simpOuter.length < 3) continue
 
-    const holes: LatLng[][] = []
+    const rawHoles: LatLng[][] = []
     if (area.holes) {
       for (let h = 0; h < area.holes.length; h += 1) {
         const hole = area.holes[h]
@@ -1125,14 +1131,17 @@ const clipAndPrepareLandAreas = (
         const clippedHole = clipPolygonToBounds(hole, clipBounds)
         if (clippedHole.length < 3) continue
         const simpHole = simplifyPolygonRingMeters(clippedHole, 10, bounds)
-        if (simpHole.length >= 3) holes.push(simpHole)
+        if (simpHole.length >= 3) rawHoles.push(simpHole)
       }
     }
+
+    const safeHoles =
+      rawHoles.length > 0 ? sanitizePolygonHoles(simpOuter, rawHoles, bounds) : []
 
     out.push({
       ...area,
       points: simpOuter,
-      holes: holes.length > 0 ? holes : undefined,
+      holes: safeHoles.length > 0 ? safeHoles : undefined,
     })
   }
 
@@ -1304,9 +1313,51 @@ const computeCoverageMask = (
   const organicFadeAt = makeOrganicContourFade(bounds, widthMeters, heightMeters)
 
   if (hasBoundaryAreas) {
+    // Detect which of the 4 bbox sides truncate actual municipal land (common for mega-cities
+    // like NYC, Paris, London, Tokyo whose municipal polygon exceeds the capped fetch bounds).
+    let northLandEdge = 0
+    let southLandEdge = 0
+    let westLandEdge = 0
+    let eastLandEdge = 0
+    const edgeBand = Math.min(2, Math.floor(Math.min(rows, cols) / 4))
+
+    for (let col = 0; col < cols; col += 1) {
+      let hitN = false
+      let hitS = false
+      for (let d = 0; d < edgeBand; d += 1) {
+        const idxN = d * cols + col
+        if (cityBoundaryMaskByCell[idxN] && !waterMaskByCell[idxN]) hitN = true
+        const idxS = (rows - 1 - d) * cols + col
+        if (cityBoundaryMaskByCell[idxS] && !waterMaskByCell[idxS]) hitS = true
+      }
+      if (hitN) northLandEdge += 1
+      if (hitS) southLandEdge += 1
+    }
+
+    for (let row = 0; row < rows; row += 1) {
+      let hitW = false
+      let hitE = false
+      for (let d = 0; d < edgeBand; d += 1) {
+        const idxW = row * cols + d
+        if (cityBoundaryMaskByCell[idxW] && !waterMaskByCell[idxW]) hitW = true
+        const idxE = row * cols + (cols - 1 - d)
+        if (cityBoundaryMaskByCell[idxE] && !waterMaskByCell[idxE]) hitE = true
+      }
+      if (hitW) westLandEdge += 1
+      if (hitE) eastLandEdge += 1
+    }
+
+    const horizThreshold = Math.max(4, Math.floor(cols * 0.06))
+    const vertThreshold = Math.max(4, Math.floor(rows * 0.06))
+    const truncNorth = northLandEdge >= horizThreshold
+    const truncSouth = southLandEdge >= horizThreshold
+    const truncWest = westLandEdge >= vertThreshold
+    const truncEast = eastLandEdge >= vertThreshold
+    const hasTruncatedSide = truncNorth || truncSouth || truncWest || truncEast
+
     // Feather non-water municipal boundaries smoothly while keeping waterfront coastlines crisp.
-    // For custom drawn regions, also multiply by curved organicContourFade so any open box side
-    // never renders as a straight horizontal/vertical cut line.
+    // On truncated mega-city sides, omit hard box-border EDT seeding so our curved organic contour
+    // dissolve handles the transition without creating straight vertical/horizontal cut lines.
     const outsideLandMask = new Uint8Array(cellCount)
     for (let row = 0; row < rows; row += 1) {
       const rowOffset = row * cols
@@ -1315,6 +1366,7 @@ const computeCoverageMask = (
         if (!cityBoundaryMaskByCell[i] && !waterMaskByCell[i]) {
           outsideLandMask[i] = 1
         } else if (
+          !hasTruncatedSide &&
           (row === 0 || row === rows - 1 || col === 0 || col === cols - 1) &&
           !waterMaskByCell[i]
         ) {
@@ -1327,9 +1379,32 @@ const computeCoverageMask = (
     const boundaryFeatherMeters = clamp(minSpan * (city.isCustomSelection ? 0.065 : 0.04), 220, 560)
     const bboxFeatherMeters = clamp(minSpan * 0.045, 240, 560)
 
+    // Deterministic harmonic seeds for organic curved fade on truncated mega-city sides
+    const s1 = (bounds.south * 137.3 + bounds.west * 89.7) % (Math.PI * 2)
+    const s2 = (bounds.north * 193.1 + bounds.east * 53.9) % (Math.PI * 2)
+    const s3 = (bounds.south * 61.7 - bounds.east * 113.3) % (Math.PI * 2)
+
+    const sideOrganicProgress = (dNorm: number, tAlong: number, phaseOffset: number): number => {
+      const wave =
+        0.030 * Math.sin(tAlong * Math.PI * 2.2 + s1 + phaseOffset) +
+        0.018 * Math.cos(tAlong * Math.PI * 3.8 + s2 - phaseOffset * 0.7) +
+        0.010 * Math.sin(tAlong * Math.PI * 6.4 + s3 + phaseOffset * 1.3)
+      // Guarantees zeroEdge >= 0.008 so 100% of truncated border cells vanish strictly before the box edge
+      // while keeping inner neighborhoods (UES/UWS/Astoria/Park Slope) rich and vivid.
+      const zeroEdge = 0.034 + wave * 0.44
+      const fullEdge = zeroEdge + 0.105
+      if (dNorm >= fullEdge) return 0
+      if (dNorm <= zeroEdge) return 1.25
+      return (fullEdge - dNorm) / (fullEdge - zeroEdge)
+    }
+
+    const invWidth = 1 / Math.max(1, widthMeters)
+    const invHeight = 1 / Math.max(1, heightMeters)
+
     for (let row = 0; row < rows; row += 1) {
       const y = row * cellSizeMeters + halfCell
       const distY = Math.min(y, heightMeters - y)
+      const ny = y * invHeight
       const rowOffset = row * cols
 
       for (let col = 0; col < cols; col += 1) {
@@ -1348,9 +1423,48 @@ const computeCoverageMask = (
         const x = col * cellSizeMeters + halfCell
         const distOutsideLand = Math.sqrt(distSqOutsideLand[i]) * cellSizeMeters
         const boundaryFade = smoothstep(0, boundaryFeatherMeters, distOutsideLand)
-        const outerFade = city.isCustomSelection
-          ? organicFadeAt(x, y)
-          : smoothstep(0, bboxFeatherMeters, Math.min(Math.min(x, widthMeters - x), distY))
+
+        let outerFade: number
+        if (city.isCustomSelection) {
+          outerFade = organicFadeAt(x, y)
+        } else if (hasTruncatedSide) {
+          const nx = x * invWidth
+          // Combine truncated sides via L^2.2 norm so adjacent truncated edges (e.g. NYC SE Brooklyn)
+          // curve into a smooth organic rounded contour with zero 90-degree corners or straight lines.
+          let rPowSum = 0
+          if (truncNorth) {
+            const r = sideOrganicProgress(ny, nx, 0.4)
+            if (r > 0) rPowSum += Math.pow(r, 2.2)
+          }
+          if (truncSouth) {
+            const r = sideOrganicProgress(1 - ny, nx, 1.9)
+            if (r > 0) rPowSum += Math.pow(r, 2.2)
+          }
+          if (truncWest) {
+            const r = sideOrganicProgress(nx, ny, 3.1)
+            if (r > 0) rPowSum += Math.pow(r, 2.2)
+          }
+          if (truncEast) {
+            const r = sideOrganicProgress(1 - nx, ny, 4.7)
+            if (r > 0) rPowSum += Math.pow(r, 2.2)
+          }
+          const rCombined = rPowSum > 0 ? Math.pow(rPowSum, 1 / 2.2) : 0
+          outerFade = 1 - smoothstep(0, 1, rCombined)
+
+          // Safety micro-fade on any untruncated edge only if a stray land tip touches the border
+          const nonTruncEdgeDist = Math.min(
+            truncWest ? Number.POSITIVE_INFINITY : x,
+            truncEast ? Number.POSITIVE_INFINITY : widthMeters - x,
+            truncNorth ? Number.POSITIVE_INFINITY : y,
+            truncSouth ? Number.POSITIVE_INFINITY : heightMeters - y,
+          )
+          if (Number.isFinite(nonTruncEdgeDist) && nonTruncEdgeDist < 160) {
+            outerFade = Math.min(outerFade, smoothstep(0, 160, nonTruncEdgeDist))
+          }
+        } else {
+          outerFade = smoothstep(0, bboxFeatherMeters, Math.min(Math.min(x, widthMeters - x), distY))
+        }
+
         const edgeFade = Math.min(boundaryFade, outerFade)
         const baseAlpha =
           rawEligible[i] > 0
@@ -2065,24 +2179,27 @@ export class ScoringEngine {
       const area = landPenaltyAreas[i]
       if (area.isLinear || area.kind !== 'water' || area.points.length < 3) continue
       const areaBbox = computePointsBbox(area.points)
-      const extraHoles =
-        areaBbox
-          ? islandLandAreas
-              .filter((island) => {
-                const iBbox = computePointsBbox(island.points)
-                return (
-                  iBbox &&
-                  boundsIntersect(areaBbox, iBbox) &&
-                  island.points[0] &&
-                  pointInLatLngRing(island.points[0], area.points)
-                )
-              })
-              .map((island) => island.points)
-          : []
+      // Strictly validate island holes: only attach an island as a hole if it lies completely
+      // inside this water polygon (prevents tiny rivers from attaching Manhattan Island as an
+      // extruding hole that inverts Canvas fill('evenodd') and erases the entire island, and
+      // prevents duplicate inner rings that invert parity 1 + 2 = 3 (odd)).
+      const candidateIslandHoles = areaBbox
+        ? islandLandAreas
+            .filter((island) => {
+              const iBbox = computePointsBbox(island.points)
+              return Boolean(iBbox && boundsContainBounds(areaBbox, iBbox, 1e-4))
+            })
+            .map((island) => island.points)
+        : []
+      const safeHoles = sanitizePolygonHoles(
+        area.points,
+        [...(area.holes ?? []), ...candidateIslandHoles],
+        bounds,
+      )
 
       const indexed = toBboxIndexedPolygon({
         points: area.points,
-        holes: [...(area.holes ?? []), ...extraHoles],
+        holes: safeHoles.length > 0 ? safeHoles : undefined,
         bbox: areaBbox ?? undefined,
       })
       if (indexed) {
@@ -2219,7 +2336,14 @@ export class ScoringEngine {
           }
         }
       }
-      const indexed = toBboxIndexedPolygon({ points: area.points, holes: area.holes })
+      const safeNoGoHoles =
+        area.holes && area.holes.length > 0
+          ? sanitizePolygonHoles(area.points, area.holes, bounds)
+          : undefined
+      const indexed = toBboxIndexedPolygon({
+        points: area.points,
+        holes: safeNoGoHoles && safeNoGoHoles.length > 0 ? safeNoGoHoles : undefined,
+      })
       if (indexed) {
         noGoOverlayAreas.push(indexed)
       }
@@ -2264,28 +2388,32 @@ export class ScoringEngine {
     const hasResidentialEvidence = residentialCandidateCellCount >= residentialEvidenceThreshold
     const minHabitableInclusionCells = Math.max(20, Math.floor(cellCount * 0.02))
 
-    // 2-pass EDT land proxy dilation when non-excluded inclusion coverage is sparse
-    if (nonExcludedIncludedCount < Math.floor(cellCount * 0.35)) {
-      const proxyDistSq = computeSquaredDistanceTransform(landProxySeedMaskByCell, cols, rows)
-      const proxyMeters =
-        !hasResidentialEvidence && nonExcludedIncludedCount < minHabitableInclusionCells ? 380 : 220
-      const proxyRadiusCells = proxyMeters / cellSizeMeters
-      const proxyMaxSq = proxyRadiusCells * proxyRadiusCells
+    // 2-pass EDT urban-fabric land proxy dilation: always illuminate dense walkable cores
+    // around active roads & urban POIs so partial landuse/building fetches in one borough
+    // can never leave a populated urban center blank.
+    const proxyDistSq = computeSquaredDistanceTransform(landProxySeedMaskByCell, cols, rows)
+    const proxyMeters =
+      !hasResidentialEvidence && nonExcludedIncludedCount < minHabitableInclusionCells
+        ? 380
+        : nonExcludedIncludedCount < Math.floor(cellCount * 0.35)
+          ? 220
+          : 180
+    const proxyRadiusCells = proxyMeters / cellSizeMeters
+    const proxyMaxSq = proxyRadiusCells * proxyRadiusCells
 
-      for (let i = 0; i < cellCount; i += 1) {
-        if (
-          !overlayInclusionMaskByCell[i] &&
-          proxyDistSq[i] <= proxyMaxSq &&
-          cityBoundaryMaskByCell[i] &&
-          landScoreCapByCell[i] > 0 &&
-          !waterMaskByCell[i] &&
-          !roadMaskByCell[i] &&
-          !overlayExclusionMaskByCell[i] &&
-          !noGoMaskByCell[i]
-        ) {
-          overlayInclusionMaskByCell[i] = 1
-          nonExcludedIncludedCount += 1
-        }
+    for (let i = 0; i < cellCount; i += 1) {
+      if (
+        !overlayInclusionMaskByCell[i] &&
+        proxyDistSq[i] <= proxyMaxSq &&
+        cityBoundaryMaskByCell[i] &&
+        landScoreCapByCell[i] > 0 &&
+        !waterMaskByCell[i] &&
+        !roadMaskByCell[i] &&
+        !overlayExclusionMaskByCell[i] &&
+        !noGoMaskByCell[i]
+      ) {
+        overlayInclusionMaskByCell[i] = 1
+        nonExcludedIncludedCount += 1
       }
     }
 

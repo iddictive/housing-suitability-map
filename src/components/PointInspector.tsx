@@ -1,6 +1,18 @@
-import { useMemo } from 'react'
-import { Download, Pin, X } from 'lucide-react'
-import { cssColorForScore } from '../domain/colorScale'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Building2,
+  Check,
+  Download,
+  Home,
+  Pin,
+  ShieldAlert,
+  ShoppingBasket,
+  TrainFront,
+  TreePine,
+  UserRoundSearch,
+  Volume2,
+  X,
+} from 'lucide-react'
 import {
   formatCoords,
   formatCriterionLabel,
@@ -12,6 +24,7 @@ import {
 import type {
   AppLanguage,
   CrimeDataMode,
+  CriterionId,
   LatLng,
   LayerMode,
   PointAnalysis,
@@ -39,6 +52,17 @@ export type PointInspectorBodyProps = {
   onRemoveSavedSite: (id: string) => void
 }
 
+const FACTOR_ICONS: Record<CriterionId | 'land', typeof TreePine> = {
+  parks: TreePine,
+  groceries: ShoppingBasket,
+  noise: Volume2,
+  transit: TrainFront,
+  center: Building2,
+  crime: ShieldAlert,
+  registry: UserRoundSearch,
+  land: Home,
+}
+
 function scoreTextToken(score: number): string {
   if (score >= 70) return 'var(--tone-strong)'
   if (score >= 52) return 'var(--tone-balanced)'
@@ -46,11 +70,32 @@ function scoreTextToken(score: number): string {
   return 'var(--tone-unsuitable)'
 }
 
+function scoreFillToken(score: number): string {
+  if (score >= 70) return 'var(--tone-strong-fill)'
+  if (score >= 52) return 'var(--tone-balanced-fill)'
+  if (score >= 36) return 'var(--tone-caution-fill)'
+  return 'var(--tone-unsuitable-fill)'
+}
+
+function scoreWashToken(score: number): string {
+  if (score >= 70) return 'var(--tone-strong-wash)'
+  if (score >= 52) return 'var(--tone-balanced-wash)'
+  if (score >= 36) return 'var(--tone-caution-wash)'
+  return 'var(--tone-unsuitable-wash)'
+}
+
 function riskTextToken(risk: number): string {
   if (risk >= 65) return 'var(--tone-unsuitable)'
   if (risk >= 45) return 'var(--tone-caution)'
   if (risk >= 25) return 'var(--tone-balanced)'
   return 'var(--tone-strong)'
+}
+
+function riskWashToken(risk: number): string {
+  if (risk >= 65) return 'var(--tone-unsuitable-wash)'
+  if (risk >= 45) return 'var(--tone-caution-wash)'
+  if (risk >= 25) return 'var(--tone-balanced-wash)'
+  return 'var(--tone-strong-wash)'
 }
 
 function growthTextToken(value: number): string {
@@ -79,6 +124,17 @@ export function PointInspectorBody({
   onRemoveSavedSite,
 }: PointInspectorBodyProps) {
   const copy = getCopy(language)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
+  const [copiedCoords, setCopiedCoords] = useState(false)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   const visibleFactors = useMemo(() => {
     if (!analysis) return []
@@ -89,12 +145,53 @@ export function PointInspectorBody({
     })
   }, [analysis, crimeDataMode, registryDataMode])
 
-  const riskToneStyle =
-    analysis && analysis.riskScore >= 65
-      ? { color: 'var(--tone-unsuitable)' }
-      : analysis && analysis.riskScore >= 45
-        ? { color: 'var(--tone-caution)' }
-        : undefined
+  // Dynamic top/bottom scroll alpha mask for desktop inspector scroll container
+  useEffect(() => {
+    if (hideHeroSummary) return
+    const el = scrollRef.current
+    if (!el) return
+
+    const syncMask = () => {
+      const { scrollTop, clientHeight, scrollHeight } = el
+      const canScroll = scrollHeight > clientHeight + 2
+      el.classList.toggle('has-scroll-top', canScroll && scrollTop > 2)
+      el.classList.toggle(
+        'has-scroll-bottom',
+        canScroll && scrollTop + clientHeight < scrollHeight - 2,
+      )
+    }
+
+    syncMask()
+    el.addEventListener('scroll', syncMask, { passive: true })
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncMask) : null
+    ro?.observe(el)
+    const mo = typeof MutationObserver !== 'undefined' ? new MutationObserver(syncMask) : null
+    mo?.observe(el, { childList: true, subtree: true })
+
+    return () => {
+      el.removeEventListener('scroll', syncMask)
+      ro?.disconnect()
+      mo?.disconnect()
+    }
+  }, [hideHeroSummary])
+
+  const coordsText = formatCoords(selectedPoint)
+
+  const handleCopyCoords = () => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(coordsText).catch(() => {
+        // Ignore clipboard permission errors
+      })
+    }
+    setCopiedCoords(true)
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedCoords(false)
+      copyTimerRef.current = null
+    }, 1500)
+  }
 
   const heroValue = analysis
     ? layerMode === 'risk'
@@ -113,6 +210,15 @@ export function PointInspectorBody({
           ? growthTextToken(heroValue)
           : scoreTextToken(heroValue)
 
+  const heroWash =
+    heroValue === null
+      ? undefined
+      : layerMode === 'risk'
+        ? riskWashToken(heroValue)
+        : layerMode === 'opportunity'
+          ? 'var(--tone-growth-wash)'
+          : scoreWashToken(heroValue)
+
   const heroLabel = analysis
     ? layerMode === 'risk'
       ? copy.layers.risk
@@ -121,134 +227,54 @@ export function PointInspectorBody({
         : formatHeroBand(analysis, language)
     : null
 
-  return (
-    <div className="inspector-body">
-      {/* Unified Single-Row Hero Header (Desktop) */}
-      {showHeader && !hideHeroSummary && (
-        <div className="inspector-hero-wrap">
-          <div className="inspector-hero-header">
-            {analysis && heroValue !== null ? (
-              <span
-                className="inspector-hero-score tabular-num"
-                style={{ color: heroColor }}
-              >
-                {heroValue}
-              </span>
-            ) : (
-              <span className="skeleton-bone skeleton-score" aria-hidden="true" />
-            )}
-
-            <div className="inspector-hero-copy">
-              <h2 className="inspector-area-title">{areaTitle}</h2>
-              {analysis && heroLabel ? (
-                <div className="inspector-meta-line tabular-num">
-                  <span className="inspector-meta-band">{heroLabel}</span>
-                  {layerMode === 'suitability' ? (
-                    <span className="inspector-meta-risk" style={riskToneStyle}>
-                      {copy.inspector.risk} {Math.round(analysis.riskScore)}
-                    </span>
-                  ) : (
-                    <span className="inspector-meta-risk">
-                      {copy.inspector.score} {Math.round(analysis.score)}
-                    </span>
-                  )}
-                  <span className="inspector-meta-conf">{Math.round(analysis.confidence)}%</span>
-                </div>
-              ) : (
-                <span className="skeleton-bone skeleton-line-md" aria-hidden="true" />
-              )}
-            </div>
-
-            <div className="inspector-header-actions">
-              <button
-                type="button"
-                className={`mini-icon-btn${isPinned ? ' is-active' : ''}`}
-                aria-label={isPinned ? copy.inspector.unpin : copy.inspector.pin}
-                aria-pressed={isPinned}
-                title={isPinned ? copy.inspector.unpin : copy.inspector.pin}
-                disabled={!analysis}
-                onClick={onTogglePin}
-              >
-                <Pin size={14} />
-              </button>
-              {showCloseButton && onClose && (
-                <button
-                  type="button"
-                  className="mini-icon-btn"
-                  aria-label={copy.inspector.close}
-                  title={copy.inspector.close}
-                  onClick={onClose}
-                >
-                  <X size={15} />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {analysis?.snappedFrom && (
-            <div className="inspector-snap-note tabular-num">
-              {formatSnappedNote(analysis.snappedFrom.distanceMeters, language)}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Compact Meta Strip inside Mobile Expanded Sheet (avoids duplicating sticky peek hero) */}
-      {hideHeroSummary && analysis && (
-        <div className="inspector-meta-line inspector-meta-line--mobile tabular-num">
-          {analysis.snappedFrom && heroLabel && (
-            <span className="inspector-meta-band">{heroLabel}</span>
-          )}
-          {layerMode === 'suitability' ? (
-            <span className="inspector-meta-risk" style={riskToneStyle}>
-              {copy.inspector.risk} {Math.round(analysis.riskScore)}
-            </span>
-          ) : (
-            <span className="inspector-meta-risk">
-              {copy.inspector.score} {Math.round(analysis.score)}
-            </span>
-          )}
-          <span className="inspector-meta-conf">
-            {copy.inspector.confidence} {Math.round(analysis.confidence)}%
-          </span>
-        </div>
-      )}
-
+  const factorsAndPins = (
+    <>
       {!analysis ? (
         <div className="inspector-skeleton" aria-hidden="true">
           <div className="skeleton-rows">
-            <div className="skeleton-bone skeleton-row" />
-            <div className="skeleton-bone skeleton-row" />
-            <div className="skeleton-bone skeleton-row" />
-            <div className="skeleton-bone skeleton-row" />
-            <div className="skeleton-bone skeleton-row" />
+            <div className="skeleton-bone skeleton-tile-row" />
+            <div className="skeleton-bone skeleton-tile-row" />
+            <div className="skeleton-bone skeleton-tile-row" />
+            <div className="skeleton-bone skeleton-tile-row" />
+            <div className="skeleton-bone skeleton-tile-row" />
           </div>
         </div>
       ) : (
         visibleFactors.length > 0 && (
           <div className="factor-list" aria-label={copy.inspector.factors}>
             {visibleFactors.map((factor) => {
+              const Icon = FACTOR_ICONS[factor.id]
               const rounded = Math.max(0, Math.min(100, Math.round(factor.score)))
-              const barColor = cssColorForScore(rounded)
               const detailText = formatFactorDetail(factor, language)
               return (
-                <div key={factor.id} className="factor-row">
-                  <div className="factor-row-head">
-                    <span className="factor-name">
-                      {formatCriterionLabel(factor.id, language)}
+                <div key={factor.id} className="factor-meter-tile">
+                  <div
+                    className="factor-meter-fill"
+                    aria-hidden="true"
+                    style={{
+                      width: `${rounded}%`,
+                      backgroundColor: scoreFillToken(rounded),
+                    }}
+                  />
+                  <div className="factor-tile-content">
+                    <div className="factor-tile-head">
+                      <span className="factor-tile-title-wrap">
+                        <Icon size={14} className="factor-tile-icon" aria-hidden="true" />
+                        <span className="factor-name">
+                          {formatCriterionLabel(factor.id, language)}
+                        </span>
+                      </span>
+                      <span
+                        className="factor-score tabular-num"
+                        style={{ color: scoreTextToken(rounded) }}
+                      >
+                        {rounded}
+                      </span>
+                    </div>
+                    <span className="factor-detail tabular-num" title={detailText}>
+                      {detailText}
                     </span>
-                    <span className="factor-score tabular-num">{rounded}</span>
                   </div>
-                  <div className="factor-bar-track" aria-hidden="true">
-                    <div
-                      className="factor-bar-fill"
-                      style={{
-                        width: `${rounded}%`,
-                        backgroundColor: barColor,
-                      }}
-                    />
-                  </div>
-                  <div className="factor-detail tabular-num">{detailText}</div>
                 </div>
               )
             })}
@@ -298,20 +324,157 @@ export function PointInspectorBody({
           </div>
         </section>
       )}
+    </>
+  )
 
-      {/* Quiet Micro Footer: Coordinates + Export JSON */}
-      <footer className="inspector-footer">
-        <span className="inspector-coords tabular-num">{formatCoords(selectedPoint)}</span>
-        <button
-          type="button"
-          className="inspector-export-btn"
-          disabled={!analysis}
-          onClick={onExportJson}
-        >
-          <Download size={12.5} aria-hidden="true" />
-          <span>{copy.inspector.exportJson}</span>
-        </button>
-      </footer>
+  // Inside MobileBottomSheet (single scroll owner is .mobile-sheet-body)
+  if (hideHeroSummary) {
+    return (
+      <div className="inspector-body inspector-body--mobile">
+        {analysis && (
+          <div className="mobile-point-summary-bar">
+            <div className="mobile-point-stats tabular-num">
+              {layerMode === 'suitability' ? (
+                <span className="summary-stat">
+                  <span className="summary-stat-label">{copy.inspector.risk}</span>
+                  <span className="summary-stat-val">{Math.round(analysis.riskScore)}</span>
+                </span>
+              ) : (
+                <span className="summary-stat">
+                  <span className="summary-stat-label">{copy.inspector.score}</span>
+                  <span className="summary-stat-val">{Math.round(analysis.score)}</span>
+                </span>
+              )}
+              <span className="summary-stat">
+                <span className="summary-stat-label">{copy.inspector.confidence}</span>
+                <span className="summary-stat-val">{Math.round(analysis.confidence)}</span>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              className="mini-icon-btn"
+              aria-label={copy.inspector.exportJson}
+              title={copy.inspector.exportJson}
+              onClick={onExportJson}
+            >
+              <Download size={16} />
+            </button>
+          </div>
+        )}
+        {factorsAndPins}
+      </div>
+    )
+  }
+
+  // Desktop floating Place Card: clean place header + recessed hero strip + tactile filled-meter tiles
+  return (
+    <div className="inspector-shell">
+      {showHeader && (
+        <div className="inspector-top">
+          <div className="inspector-place-head">
+            <div className="inspector-place-copy">
+              <h2 className="inspector-area-title">{areaTitle}</h2>
+              {analysis?.snappedFrom ? (
+                <div className="inspector-place-sub tabular-num" title={coordsText}>
+                  {formatSnappedNote(analysis.snappedFrom.distanceMeters, language)}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="inspector-coords-btn tabular-num"
+                  title={coordsText}
+                  onClick={handleCopyCoords}
+                >
+                  <span>{coordsText}</span>
+                  {copiedCoords && <Check size={11} className="coords-check-icon" aria-hidden="true" />}
+                </button>
+              )}
+            </div>
+
+            <div className="inspector-header-actions">
+              <button
+                type="button"
+                className={`mini-icon-btn${isPinned ? ' is-active' : ''}`}
+                aria-label={isPinned ? copy.inspector.unpin : copy.inspector.pin}
+                aria-pressed={isPinned}
+                title={isPinned ? copy.inspector.unpin : copy.inspector.pin}
+                disabled={!analysis}
+                onClick={onTogglePin}
+              >
+                <Pin size={14} />
+              </button>
+              <button
+                type="button"
+                className="mini-icon-btn"
+                aria-label={copy.inspector.exportJson}
+                title={copy.inspector.exportJson}
+                disabled={!analysis}
+                onClick={onExportJson}
+              >
+                <Download size={14} />
+              </button>
+              {showCloseButton && onClose && (
+                <button
+                  type="button"
+                  className="mini-icon-btn"
+                  aria-label={copy.inspector.close}
+                  title={copy.inspector.close}
+                  onClick={onClose}
+                >
+                  <X size={15} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Recessed L-1 Balanced Hero Score Strip with soft ambient score tint */}
+          <div
+            className="inspector-hero-strip"
+            style={heroWash ? ({ '--hero-wash': heroWash } as React.CSSProperties) : undefined}
+          >
+            {analysis && heroValue !== null && heroLabel ? (
+              <>
+                <div className="inspector-hero-left">
+                  <span
+                    className="inspector-hero-score tabular-num"
+                    style={{ color: heroColor }}
+                  >
+                    {heroValue}
+                  </span>
+                  <span className="inspector-hero-verdict">{heroLabel}</span>
+                </div>
+
+                <div className="inspector-hero-stats tabular-num">
+                  <div className="hero-stat-row">
+                    <span className="summary-stat-label">
+                      {layerMode === 'suitability' ? copy.inspector.risk : copy.inspector.score}
+                    </span>
+                    <span className="summary-stat-val">
+                      {layerMode === 'suitability'
+                        ? Math.round(analysis.riskScore)
+                        : Math.round(analysis.score)}
+                    </span>
+                  </div>
+                  <div className="hero-stat-row">
+                    <span className="summary-stat-label">{copy.inspector.confidence}</span>
+                    <span className="summary-stat-val">{Math.round(analysis.confidence)}</span>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="inspector-hero-skeleton" aria-hidden="true">
+                <span className="skeleton-bone skeleton-score" />
+                <span className="skeleton-bone skeleton-line-md" />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div ref={scrollRef} className="inspector-scroll scroll-mask">
+        {factorsAndPins}
+      </div>
     </div>
   )
 }
@@ -330,15 +493,13 @@ export function PointInspector({ isOpen, onClose, ...bodyProps }: PointInspector
 
   return (
     <aside className="floating-inspector" aria-label={copy.inspector.title}>
-      <div className="floating-panel-scroll">
-        <PointInspectorBody
-          {...bodyProps}
-          showHeader
-          showCloseButton
-          hideHeroSummary={false}
-          onClose={onClose}
-        />
-      </div>
+      <PointInspectorBody
+        {...bodyProps}
+        showHeader
+        showCloseButton
+        hideHeroSummary={false}
+        onClose={onClose}
+      />
     </aside>
   )
 }

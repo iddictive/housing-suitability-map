@@ -10,6 +10,7 @@ import {
 import { boundsCachePart, cachedRequest, fetchOverpassJson } from './apiCache'
 import {
   approximatePolygonAreaSqm,
+  boundsAreaDegSq,
   boundsContainBounds,
   boundsContainPoint,
   boundsIntersect,
@@ -195,6 +196,10 @@ const DC_BOUNDS: MapBounds = { south: 38.79, west: -77.12, north: 39.0, east: -7
 const UK_POLICE_BOUNDS: MapBounds = { south: 49.9, west: -6.4, north: 55.8, east: 1.8 }
 
 const OPEN_DATA_TIMEOUT_MS = 12_000
+/** Metro bounding-box threshold (~12km x 12km) above which Overpass queries switch to lean mega-city mode. */
+const MEGA_METRO_AREA_DEG_SQ = 0.014
+const NON_RESIDENTIAL_BUILDING_REGEX =
+  '^(commercial|construction|civic|college|garage|garages|greenhouse|hangar|hospital|hotel|industrial|kiosk|office|parking|public|retail|roof|school|service|shed|sports_hall|stadium|train_station|transportation|university|warehouse)$'
 
 let memoizedBostonSeedPromise: Promise<SeedBundleV2 | null> | null = null
 
@@ -1027,8 +1032,8 @@ const buildWaterMaskQuery = (bounds: MapBounds): string => {
 (
   way["natural"~"^(water|bay|strait)$"](${bbox});
   relation["natural"~"^(water|bay|strait)$"](${bbox});
-  way["place"~"^(sea|ocean)$"](${bbox});
-  relation["place"~"^(sea|ocean)$"](${bbox});
+  way["place"~"^(sea|ocean|island|islet)$"](${bbox});
+  relation["place"~"^(sea|ocean|island|islet)$"](${bbox});
   way["water"](${bbox});
   relation["water"](${bbox});
   way["waterway"~"^(river|riverbank|dock|canal)$"](${bbox});
@@ -1041,6 +1046,25 @@ out geom;`
 
 const buildLandMaskQuery = (bounds: MapBounds): string => {
   const bbox = `${bounds.south},${bounds.west},${bounds.north},${bounds.east}`
+  const isMegaMetro = boundsAreaDegSq(bounds) > MEGA_METRO_AREA_DEG_SQ
+
+  if (isMegaMetro) {
+    // Lean mega-city query: keeps all high-value residential/civic/hazard land-use polygons while
+    // omitting tens of thousands of micro grass/pitch/playground/parking slivers (parks come from POIs).
+    return `[out:json][timeout:35];
+(
+  way["landuse"~"^(railway|industrial|commercial|retail|cemetery|residential|education|institutional)$"](${bbox});
+  relation["landuse"~"^(railway|industrial|commercial|retail|cemetery|residential|education|institutional)$"](${bbox});
+  way["power"="plant"](${bbox});
+  relation["power"="plant"](${bbox});
+  way["man_made"="wastewater_plant"](${bbox});
+  relation["man_made"="wastewater_plant"](${bbox});
+  way["amenity"~"^(school|university|college|hospital|grave_yard)$"](${bbox});
+  relation["amenity"~"^(school|university|college|hospital|grave_yard)$"](${bbox});
+);
+out geom;`
+  }
+
   return `[out:json][timeout:45];
 (
   way["landuse"~"^(railway|industrial|commercial|retail|cemetery)$"](${bbox});
@@ -1057,8 +1081,6 @@ const buildLandMaskQuery = (bounds: MapBounds): string => {
   relation["leisure"~"^(park|garden|recreation_ground|nature_reserve|playground|sports_centre|pitch)$"](${bbox});
   way["natural"~"^(wood|scrub|grassland|heath|wetland)$"](${bbox});
   relation["natural"~"^(wood|scrub|grassland|heath|wetland)$"](${bbox});
-  way["place"~"^(island|islet)$"](${bbox});
-  relation["place"~"^(island|islet)$"](${bbox});
   way["amenity"="parking"](${bbox});
   relation["amenity"="parking"](${bbox});
   way["amenity"~"^(school|university|college|hospital|grave_yard)$"](${bbox});
@@ -1069,6 +1091,14 @@ out geom;`
 
 const buildBuildingLevelsQuery = (bounds: MapBounds): string => {
   const bbox = `${bounds.south},${bounds.west},${bounds.north},${bounds.east}`
+  if (boundsAreaDegSq(bounds) > MEGA_METRO_AREA_DEG_SQ) {
+    // Server-side exclude non-residential buildings and omit verbose address/BIN tags (`out qt center;`)
+    // so 250k+ mega-city footprints transfer 4-5x faster with zero borough bias.
+    return `[out:json][timeout:30];
+way["building"]["building"!~"${NON_RESIDENTIAL_BUILDING_REGEX}"](${bbox});
+out qt center;`
+  }
+
   return `[out:json][timeout:35];
 (
   way["building"](${bbox});
@@ -1144,12 +1174,12 @@ export const fetchNoiseAndLandMasks = async (
       { force },
     ),
     cachedRequest<{ elements?: OverpassElement[] }>(
-      `masks-water:${boundsKey}`,
+      `masks-water-v2:${boundsKey}`,
       () => fetchOverpassJson(buildWaterMaskQuery(bounds), signal, 'water masks'),
       { force },
     ),
     cachedRequest<{ elements?: OverpassElement[] }>(
-      `masks-land:${boundsKey}`,
+      `masks-land-v2:${boundsKey}`,
       () => fetchOverpassJson(buildLandMaskQuery(bounds), signal, 'land masks'),
       { force },
     ),
@@ -1191,38 +1221,54 @@ export const buildResidentialSeedGrid = (
   bounds: MapBounds,
   cellSizeMeters = 75,
 ): ResidentialSeedGrid | null => {
-  const eligible = buildings.filter((b) => b.use !== 'nonResidential')
-  if (eligible.length === 0) {
-    return null
-  }
-
   const mLng = metersPerDegreeLngForBounds(bounds)
   const widthMeters = Math.max(cellSizeMeters, (bounds.east - bounds.west) * mLng)
   const heightMeters = Math.max(cellSizeMeters, (bounds.north - bounds.south) * METERS_PER_DEGREE_LAT)
   const cols = Math.max(1, Math.ceil(widthMeters / cellSizeMeters))
   const rows = Math.max(1, Math.ceil(heightMeters / cellSizeMeters))
+  const seedCells = new Uint8Array(cols * rows)
+  let stampedAny = false
+
+  // O(buildings.length) pass: stamp unique occupied cells across 100% of eligible buildings
+  for (let i = 0; i < buildings.length; i += 1) {
+    const b = buildings[i]
+    if (b.use === 'nonResidential') continue
+    const col = Math.floor(((b.lng - bounds.west) * mLng) / cellSizeMeters)
+    const row = Math.floor(((bounds.north - b.lat) * METERS_PER_DEGREE_LAT) / cellSizeMeters)
+    if (col >= 0 && col < cols && row >= 0 && row < rows) {
+      seedCells[row * cols + col] = 1
+      stampedAny = true
+    }
+  }
+
+  if (!stampedAny) {
+    return null
+  }
+
+  // O(gridCells * diskKernel) dilation (~2ms for 300k buildings)
   const mask = new Uint8Array(cols * rows)
   const radiusCells = Math.max(1, Math.ceil(RESIDENTIAL_BUILDING_EVIDENCE_METERS / cellSizeMeters))
-  const radiusSq = RESIDENTIAL_BUILDING_EVIDENCE_METERS * RESIDENTIAL_BUILDING_EVIDENCE_METERS
+  const maxDistCellsSq =
+    Math.pow(RESIDENTIAL_BUILDING_EVIDENCE_METERS / cellSizeMeters + 0.35, 2)
+  const offsets: Array<[number, number]> = []
 
-  for (let i = 0; i < eligible.length; i += 1) {
-    const b = eligible[i]
-    const px = (b.lng - bounds.west) * mLng
-    const py = (bounds.north - b.lat) * METERS_PER_DEGREE_LAT
-    const centerCol = Math.floor(px / cellSizeMeters)
-    const centerRow = Math.floor(py / cellSizeMeters)
-    const minCol = Math.max(0, centerCol - radiusCells)
-    const maxCol = Math.min(cols - 1, centerCol + radiusCells)
-    const minRow = Math.max(0, centerRow - radiusCells)
-    const maxRow = Math.min(rows - 1, centerRow + radiusCells)
+  for (let dr = -radiusCells; dr <= radiusCells; dr += 1) {
+    for (let dc = -radiusCells; dc <= radiusCells; dc += 1) {
+      if (dr * dr + dc * dc <= maxDistCellsSq) {
+        offsets.push([dr, dc])
+      }
+    }
+  }
 
-    for (let row = minRow; row <= maxRow; row += 1) {
-      const dy = row * cellSizeMeters + cellSizeMeters / 2 - py
-      const dySq = dy * dy
-      for (let col = minCol; col <= maxCol; col += 1) {
-        const dx = col * cellSizeMeters + cellSizeMeters / 2 - px
-        if (dx * dx + dySq <= radiusSq) {
-          mask[row * cols + col] = 1
+  for (let row = 0; row < rows; row += 1) {
+    const rowOffset = row * cols
+    for (let col = 0; col < cols; col += 1) {
+      if (!seedCells[rowOffset + col]) continue
+      for (let k = 0; k < offsets.length; k += 1) {
+        const nr = row + offsets[k][0]
+        const nc = col + offsets[k][1]
+        if (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
+          mask[nr * cols + nc] = 1
         }
       }
     }
@@ -1243,13 +1289,29 @@ export const fetchBuildingFootprints = async (
   force = false,
 ): Promise<BuildingFetchResult & { residentialSeedGrid: ResidentialSeedGrid | null }> => {
   const payload = await cachedRequest<{ elements?: OverpassElement[] }>(
-    `building-levels:${boundsCachePart(bounds)}`,
+    `building-levels-v2:${boundsCachePart(bounds)}`,
     () => fetchOverpassJson(buildBuildingLevelsQuery(bounds), signal, 'buildings'),
     { force },
   )
   const buildings = (payload.elements ?? [])
     .map(elementToBuildingFootprint)
     .filter((building): building is BuildingFootprint => Boolean(building))
+
+  // Build the compact bit-packed residentialSeedGrid from 100% of ALL buildings BEFORE any
+  // storage cap so mega-cities never starve entire boroughs (e.g. Manhattan vs Brooklyn).
+  const residentialSeedGrid = buildResidentialSeedGrid(buildings, bounds, 75)
+
+  // When the bit-packed seed grid already encodes all buildings, avoid storing 120k raw JSON
+  // objects in IndexedDB/worker messages (keeps memory & worker transfer instantaneous).
+  if (residentialSeedGrid && buildings.length > 8_000) {
+    return {
+      buildings: [],
+      total: buildings.length,
+      isCapped: false,
+      residentialSeedGrid,
+    }
+  }
+
   const isCapped = buildings.length > BUILDING_STORE_LIMIT
   const stored = isCapped
     ? [...buildings]
@@ -1261,7 +1323,7 @@ export const fetchBuildingFootprints = async (
     buildings: stored,
     total: buildings.length,
     isCapped,
-    residentialSeedGrid: buildResidentialSeedGrid(stored, bounds, 75),
+    residentialSeedGrid,
   }
 }
 

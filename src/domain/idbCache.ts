@@ -3,7 +3,7 @@ import { boundsAreaDegSq, boundsContainBounds } from './geo'
 import type { MapBounds } from './types'
 
 const IDB_NAME = `housing-suitability-cache:${API_CACHE_VERSION}`
-const IDB_VERSION = 1
+const IDB_VERSION = 2
 const KV_STORE = 'kv'
 const SNAPSHOT_STORE = 'snapshots'
 const MAX_MEMORY_KV = 96
@@ -63,7 +63,7 @@ const openDb = (): Promise<IDBDatabase | null> => {
     try {
       const request = globalThis.indexedDB.open(IDB_NAME, IDB_VERSION)
 
-      request.onupgradeneeded = () => {
+      request.onupgradeneeded = (event) => {
         const db = request.result
         if (!db.objectStoreNames.contains(KV_STORE)) {
           db.createObjectStore(KV_STORE, { keyPath: 'key' })
@@ -71,6 +71,15 @@ const openDb = (): Promise<IDBDatabase | null> => {
         if (!db.objectStoreNames.contains(SNAPSHOT_STORE)) {
           const store = db.createObjectStore(SNAPSHOT_STORE, { keyPath: 'key' })
           store.createIndex('by_kind', 'kind', { unique: false })
+        }
+        // Evict stale pre-v2 cached responses/snapshots cleanly on schema bump
+        if (event.oldVersion > 0 && event.oldVersion < IDB_VERSION && request.transaction) {
+          if (db.objectStoreNames.contains(KV_STORE)) {
+            request.transaction.objectStore(KV_STORE).clear()
+          }
+          if (db.objectStoreNames.contains(SNAPSHOT_STORE)) {
+            request.transaction.objectStore(SNAPSHOT_STORE).clear()
+          }
         }
       }
 

@@ -35,9 +35,11 @@
   --control-tonal-active: rgba(255, 255, 255, 0.13);
   --focus-inset: rgba(255, 255, 255, 0.24);
 
-  /* Refined hairline sliders, subtle switches, skeletons */
+  /* Refined scrub-bars, tracks, switches, skeletons */
   --track-bg: rgba(255, 255, 255, 0.1);
   --track-fill: rgba(241, 242, 244, 0.54);
+  --scrub-fill: rgba(255, 255, 255, 0.09);
+  --scrub-fill-hover: rgba(255, 255, 255, 0.125);
   --thumb-bg: #e2e4e9;
   --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
   --switch-off-bg: rgba(255, 255, 255, 0.12);
@@ -56,15 +58,24 @@
   /* Luminous semantic tones (APCA contrast calibrated on obsidian) */
   --tone-strong: #4ad295;
   --tone-strong-bg: rgba(74, 210, 149, 0.14);
+  --tone-strong-fill: rgba(74, 210, 149, 0.125);
+  --tone-strong-wash: rgba(74, 210, 149, 0.085);
   --tone-balanced: #eab84d;
   --tone-balanced-bg: rgba(234, 184, 77, 0.14);
+  --tone-balanced-fill: rgba(234, 184, 77, 0.125);
+  --tone-balanced-wash: rgba(234, 184, 77, 0.085);
   --tone-caution: #f08a4b;
   --tone-caution-bg: rgba(240, 138, 75, 0.15);
+  --tone-caution-fill: rgba(240, 138, 75, 0.13);
+  --tone-caution-wash: rgba(240, 138, 75, 0.09);
   --tone-unsuitable: #ef6a63;
   --tone-unsuitable-bg: rgba(239, 106, 99, 0.15);
+  --tone-unsuitable-fill: rgba(239, 106, 99, 0.135);
+  --tone-unsuitable-wash: rgba(239, 106, 99, 0.095);
   --tone-growth-high: #38d6c4;
   --tone-growth-mid: #67e8d9;
   --tone-growth-low: #989ca6;
+  --tone-growth-wash: rgba(56, 214, 196, 0.09);
 
   /* Typography */
   --font-sans:
@@ -79,8 +90,8 @@
 
   /* Geometry & dynamic inset owners */
   --edge-inset: 12px;
-  --drawer-width: 268px;
-  --inspector-width: 276px;
+  --drawer-width: 280px;
+  --inspector-width: 296px;
   --sheet-peek-offset: 0px;
   --keyboard-inset: 0px;
 
@@ -131,9 +142,11 @@
   --control-tonal-active: rgba(23, 24, 28, 0.095);
   --focus-inset: rgba(23, 24, 28, 0.22);
 
-  /* Refined hairline sliders, quiet switches, skeletons */
+  /* Refined scrub-bars, tracks, quiet switches, skeletons */
   --track-bg: rgba(23, 24, 28, 0.1);
   --track-fill: rgba(23, 24, 28, 0.48);
+  --scrub-fill: rgba(23, 24, 28, 0.08);
+  --scrub-fill-hover: rgba(23, 24, 28, 0.115);
   --thumb-bg: #2c2f36;
   --thumb-shadow: 0 1px 3px rgba(15, 23, 42, 0.26);
   --switch-off-bg: rgba(23, 24, 28, 0.14);
@@ -152,13 +165,22 @@
   /* Semantic tones (WCAG >= 4.8:1 on warm frosted stone) */
   --tone-strong: #0e7a57;
   --tone-strong-bg: rgba(14, 122, 87, 0.1);
+  --tone-strong-fill: rgba(14, 122, 87, 0.115);
+  --tone-strong-wash: rgba(14, 122, 87, 0.075);
   --tone-balanced: #8a6212;
   --tone-balanced-bg: rgba(198, 146, 36, 0.12);
+  --tone-balanced-fill: rgba(176, 125, 16, 0.125);
+  --tone-balanced-wash: rgba(176, 125, 16, 0.08);
   --tone-caution: #b8531b;
   --tone-caution-bg: rgba(209, 98, 43, 0.12);
+  --tone-caution-fill: rgba(184, 83, 27, 0.125);
+  --tone-caution-wash: rgba(184, 83, 27, 0.08);
   --tone-unsuitable: #b03129;
   --tone-unsuitable-bg: rgba(176, 49, 41, 0.11);
+  --tone-unsuitable-fill: rgba(176, 49, 41, 0.12);
+  --tone-unsuitable-wash: rgba(176, 49, 41, 0.08);
   --tone-growth-high: #0f766e;
   --tone-growth-mid: #115e59;
   --tone-growth-low: #4b5563;
+  --tone-growth-wash: rgba(15, 118, 110, 0.08);
 }

@@ -18,6 +18,7 @@ export type RegionScanOverlayProps = {
 }
 
 type AnimatedLeafletMap = LeafletMap & {
+  _animatingZoom?: boolean
   _latLngToNewLayerPoint?: (
     latlng: L.LatLngExpression,
     zoom: number,
@@ -380,7 +381,6 @@ type ScanRuntime = {
   fadeTimerId: number
   isFadingOut: boolean
   startTime: number
-  isZoomAnimating: boolean
   drawnZoom: number
   drawnTopLeftLatLng: LeafletLatLng
   cssWidth: number
@@ -466,6 +466,7 @@ function mountScanRuntime(
 
   const reducedMotion = prefersReducedMotion()
   const initTopLeft = map.containerPointToLayerPoint([0, 0])
+  const animatedMap = map as AnimatedLeafletMap
 
   const runtime: ScanRuntime = {
     canvas,
@@ -476,7 +477,6 @@ function mountScanRuntime(
     fadeTimerId: 0,
     isFadingOut: false,
     startTime: performance.now(),
-    isZoomAnimating: false,
     drawnZoom: map.getZoom(),
     drawnTopLeftLatLng: map.layerPointToLatLng(initTopLeft),
     cssWidth: 0,
@@ -491,7 +491,7 @@ function mountScanRuntime(
   }
 
   const reanchorCanvas = () => {
-    if (runtime.isZoomAnimating) {
+    if (animatedMap._animatingZoom) {
       return
     }
     const size = map.getSize()
@@ -539,7 +539,7 @@ function mountScanRuntime(
   }
 
   const syncTransform = () => {
-    if (runtime.isZoomAnimating) {
+    if (animatedMap._animatingZoom) {
       return
     }
     const currentZoom = map.getZoom()
@@ -549,11 +549,12 @@ function mountScanRuntime(
   }
 
   const handleZoomAnim = (event: ZoomAnimEvent) => {
-    const animatedMap = map as AnimatedLeafletMap
-    if (typeof animatedMap._latLngToNewLayerPoint !== 'function') {
+    if (
+      !animatedMap._animatingZoom ||
+      typeof animatedMap._latLngToNewLayerPoint !== 'function'
+    ) {
       return
     }
-    runtime.isZoomAnimating = true
     const scale = map.getZoomScale(event.zoom, runtime.drawnZoom)
     const pos = animatedMap._latLngToNewLayerPoint(
       runtime.drawnTopLeftLatLng,
@@ -564,7 +565,6 @@ function mountScanRuntime(
   }
 
   const handleSettled = () => {
-    runtime.isZoomAnimating = false
     reanchorCanvas()
   }
 
@@ -593,7 +593,7 @@ function mountScanRuntime(
       if (runtimeRef.current !== runtime) {
         return
       }
-      if (!runtime.isZoomAnimating) {
+      if (!animatedMap._animatingZoom) {
         paintScanFrame({
           context,
           maskCanvas,

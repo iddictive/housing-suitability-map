@@ -33,7 +33,7 @@ export const zoneSnapshotKey = (
   kind: SnapshotKind,
   city: Pick<CityConfig, 'id' | 'bounds' | 'dataBounds'>,
   bounds = city.dataBounds ?? city.bounds,
-): string => `zone-snapshot:${kind}:${city.id}:${boundsCachePart(bounds)}`
+): string => `zone-snapshot-v2:${kind}:${city.id}:${boundsCachePart(bounds)}`
 
 export const readZoneSnapshot = async <T>(
   kind: SnapshotKind,

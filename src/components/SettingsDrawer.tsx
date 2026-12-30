@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Building2,
-  Check,
   ChevronDown,
   Info,
   RefreshCw,
@@ -186,6 +185,7 @@ export function SettingsContent({
   }, [checkpointScores, areaTab])
 
   const opacityPct = Math.round(overlayOpacity * 100)
+  const opacityFillPct = Math.max(0, Math.min(100, ((opacityPct - 15) / 70) * 100))
   const timestampLabel = useMemo(() => formatShortTimestamp(fetchedAt, language), [fetchedAt, language])
 
   const visibleStages = useMemo(
@@ -199,13 +199,13 @@ export function SettingsContent({
 
   return (
     <div className="settings-stack">
-      {/* Profiles — clean 2x2 grid */}
+      {/* 1. Profile — clean full-width 2x2 grid */}
       <section className="drawer-section" aria-label={copy.drawer.profile}>
         <div className="drawer-section-head">
           <h2 className="drawer-section-title">{copy.drawer.profile}</h2>
           {activeProfileId === null && (
             <button type="button" className="quiet-text-btn" onClick={onResetProfile}>
-              <RotateCcw size={12} />
+              <RotateCcw size={12} aria-hidden="true" />
               <span>{copy.drawer.reset}</span>
             </button>
           )}
@@ -228,34 +228,37 @@ export function SettingsContent({
             )
           })}
         </div>
+      </section>
 
-        {/* Score scale mode: Relative (robust p5-p95 spread) | Absolute (universal rubric) */}
-        <div className="drawer-section-head scale-mode-row">
-          <span className="drawer-section-title">{copy.drawer.scale}</span>
-          <div className="compact-segmented" role="radiogroup" aria-label={copy.drawer.scale}>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={scaleMode === 'relative'}
-              className={`compact-segment-btn${scaleMode === 'relative' ? ' is-active' : ''}`}
-              onClick={() => onChangeScaleMode('relative')}
-            >
-              {copy.drawer.scaleRelative}
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={scaleMode === 'absolute'}
-              className={`compact-segment-btn${scaleMode === 'absolute' ? ' is-active' : ''}`}
-              onClick={() => onChangeScaleMode('absolute')}
-            >
-              {copy.drawer.scaleAbsolute}
-            </button>
-          </div>
+      {/* 2. Scale — unified full-width 2-up segmented control */}
+      <section className="drawer-section" aria-label={copy.drawer.scale}>
+        <div className="drawer-section-head">
+          <h2 className="drawer-section-title">{copy.drawer.scale}</h2>
+        </div>
+
+        <div className="full-segmented" role="radiogroup" aria-label={copy.drawer.scale}>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={scaleMode === 'relative'}
+            className={`full-segment-btn${scaleMode === 'relative' ? ' is-active' : ''}`}
+            onClick={() => onChangeScaleMode('relative')}
+          >
+            {copy.drawer.scaleRelative}
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={scaleMode === 'absolute'}
+            className={`full-segment-btn${scaleMode === 'absolute' ? ' is-active' : ''}`}
+            onClick={() => onChangeScaleMode('absolute')}
+          >
+            {copy.drawer.scaleAbsolute}
+          </button>
         </div>
       </section>
 
-      {/* Criteria Weights */}
+      {/* 3. Criteria — unified interactive full-width scrub-bars */}
       <section className="drawer-section" aria-label={copy.drawer.criteria}>
         <div className="drawer-section-head">
           <h2 className="drawer-section-title">{copy.drawer.criteria}</h2>
@@ -270,28 +273,29 @@ export function SettingsContent({
             return (
               <div
                 key={criterion.id}
-                className={`criterion-row${criterion.enabled ? '' : ' is-disabled'}`}
+                className={`scrub-bar-row${criterion.enabled ? '' : ' is-disabled'}`}
               >
-                <div className="criterion-top">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={criterion.enabled}
-                    aria-label={label}
-                    disabled={isLastEnabled}
-                    className={`criterion-toggle-btn${criterion.enabled ? ' is-on' : ''}`}
-                    onClick={() => onToggleCriterion(criterion.id)}
-                  >
-                    <span className="criterion-check-indicator" aria-hidden="true">
-                      {criterion.enabled && <Check size={10} strokeWidth={2.6} />}
-                    </span>
-                    <Icon size={13.5} className="criterion-icon" aria-hidden="true" />
-                    <span className="criterion-label">{label}</span>
-                  </button>
-                  <span className="criterion-weight tabular-num">{weight}</span>
-                </div>
+                <div
+                  className="scrub-bar-fill"
+                  aria-hidden="true"
+                  style={{ width: criterion.enabled ? `${weight}%` : '0%' }}
+                />
 
-                <div className="slider-wrap">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={criterion.enabled}
+                  aria-label={label}
+                  disabled={isLastEnabled}
+                  className="scrub-mute-btn"
+                  onClick={() => onToggleCriterion(criterion.id)}
+                >
+                  <Icon size={15} className="scrub-icon" aria-hidden="true" />
+                </button>
+
+                <div className="scrub-bar-track-area">
+                  <span className="scrub-bar-label">{label}</span>
+                  <span className="scrub-bar-value tabular-num">{weight}</span>
                   <input
                     type="range"
                     min={0}
@@ -300,8 +304,7 @@ export function SettingsContent({
                     value={weight}
                     disabled={!criterion.enabled}
                     aria-label={`${label} ${weight}`}
-                    className="neutral-slider"
-                    style={{ '--range-pct': `${weight}%` } as React.CSSProperties}
+                    className="scrub-bar-input"
                     onChange={(event) =>
                       onUpdateCriterionWeight(criterion.id, Number(event.target.value))
                     }
@@ -313,30 +316,31 @@ export function SettingsContent({
         </div>
       </section>
 
-      {/* Top Areas — Strong | Growth */}
+      {/* 4. Top areas — unified section header + full-width 2-up switcher */}
       <section className="drawer-section" aria-label={copy.drawer.topAreas}>
         <div className="drawer-section-head">
           <h2 className="drawer-section-title">{copy.drawer.topAreas}</h2>
-          <div className="compact-segmented" role="tablist" aria-label={copy.drawer.topAreas}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={areaTab === 'strong'}
-              className={`compact-segment-btn${areaTab === 'strong' ? ' is-active' : ''}`}
-              onClick={() => setAreaTab('strong')}
-            >
-              {copy.drawer.strong}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={areaTab === 'growth'}
-              className={`compact-segment-btn${areaTab === 'growth' ? ' is-active' : ''}`}
-              onClick={() => setAreaTab('growth')}
-            >
-              {copy.drawer.growth}
-            </button>
-          </div>
+        </div>
+
+        <div className="full-segmented" role="tablist" aria-label={copy.drawer.topAreas}>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={areaTab === 'strong'}
+            className={`full-segment-btn${areaTab === 'strong' ? ' is-active' : ''}`}
+            onClick={() => setAreaTab('strong')}
+          >
+            {copy.drawer.strong}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={areaTab === 'growth'}
+            className={`full-segment-btn${areaTab === 'growth' ? ' is-active' : ''}`}
+            onClick={() => setAreaTab('growth')}
+          >
+            {copy.drawer.growth}
+          </button>
         </div>
 
         {rankedAreas.length === 0 ? (
@@ -371,7 +375,7 @@ export function SettingsContent({
         )}
       </section>
 
-      {/* Collapsible Advanced: Grid, Opacity, POIs, Custom Area, Sources */}
+      {/* 5. Map & advanced — unified disclosure with matching scrub-bar & segmented controls */}
       <section className="drawer-section" aria-label={copy.drawer.advanced}>
         <button
           type="button"
@@ -381,7 +385,7 @@ export function SettingsContent({
         >
           <span className="drawer-section-title">{copy.drawer.advanced}</span>
           <ChevronDown
-            size={16}
+            size={15}
             className={`disclosure-chevron${advancedOpen ? ' is-open' : ''}`}
             aria-hidden="true"
           />
@@ -389,11 +393,9 @@ export function SettingsContent({
 
         {advancedOpen && (
           <div className="advanced-body">
-            {/* Grid resolution — immediate apply */}
+            {/* Grid resolution — full-width 4-up segmented control */}
             <div className="advanced-block">
-              <div className="advanced-label-row">
-                <span className="advanced-label">{copy.drawer.gridResolution}</span>
-              </div>
+              <span className="advanced-sublabel">{copy.drawer.gridResolution}</span>
               <div
                 className="grid-segmented"
                 role="radiogroup"
@@ -417,7 +419,7 @@ export function SettingsContent({
               </div>
             </div>
 
-            {/* Overlay visibility + opacity */}
+            {/* Overlay visibility + matching Opacity scrub-bar */}
             <div className="advanced-block">
               <div className="switch-row">
                 <span className="advanced-label">{copy.drawer.heatmapOverlay}</span>
@@ -435,12 +437,15 @@ export function SettingsContent({
                 </button>
               </div>
 
-              <div className={`opacity-control${showOverlay ? '' : ' is-disabled'}`}>
-                <div className="advanced-label-row">
-                  <span className="advanced-sublabel">{copy.drawer.opacity}</span>
-                  <span className="advanced-value tabular-num">{opacityPct}%</span>
-                </div>
-                <div className="slider-wrap">
+              <div className={`scrub-bar-row scrub-bar-row--plain${showOverlay ? '' : ' is-disabled'}`}>
+                <div
+                  className="scrub-bar-fill"
+                  aria-hidden="true"
+                  style={{ width: showOverlay ? `${opacityFillPct}%` : '0%' }}
+                />
+                <div className="scrub-bar-track-area scrub-bar-track-area--full">
+                  <span className="scrub-bar-label">{copy.drawer.opacity}</span>
+                  <span className="scrub-bar-value tabular-num">{opacityPct}%</span>
                   <input
                     type="range"
                     min={15}
@@ -449,10 +454,7 @@ export function SettingsContent({
                     value={opacityPct}
                     disabled={!showOverlay}
                     aria-label={`${copy.drawer.opacity} ${opacityPct}%`}
-                    className="neutral-slider"
-                    style={
-                      { '--range-pct': `${((opacityPct - 15) / 70) * 100}%` } as React.CSSProperties
-                    }
+                    className="scrub-bar-input"
                     onChange={(event) => onChangeOpacity(Number(event.target.value) / 100)}
                   />
                 </div>
@@ -476,17 +478,17 @@ export function SettingsContent({
               </button>
             </div>
 
-            {/* Mobile-accessible Display Preferences (removed from mobile map corner to declutter) */}
+            {/* Mobile-accessible Display Preferences (unified full-width 2-up controls) */}
             {isMobile && (
-              <div className="advanced-block">
-                <div className="switch-row">
-                  <span className="advanced-label">{copy.drawer.theme}</span>
-                  <div className="compact-segmented" role="radiogroup" aria-label={copy.drawer.theme}>
+              <div className="advanced-mobile-prefs">
+                <div className="advanced-block">
+                  <span className="advanced-sublabel">{copy.drawer.theme}</span>
+                  <div className="full-segmented" role="radiogroup" aria-label={copy.drawer.theme}>
                     <button
                       type="button"
                       role="radio"
                       aria-checked={theme === 'dark'}
-                      className={`compact-segment-btn${theme === 'dark' ? ' is-active' : ''}`}
+                      className={`full-segment-btn${theme === 'dark' ? ' is-active' : ''}`}
                       onClick={() => onChangeTheme('dark')}
                     >
                       {copy.drawer.themeDark}
@@ -495,7 +497,7 @@ export function SettingsContent({
                       type="button"
                       role="radio"
                       aria-checked={theme === 'light'}
-                      className={`compact-segment-btn${theme === 'light' ? ' is-active' : ''}`}
+                      className={`full-segment-btn${theme === 'light' ? ' is-active' : ''}`}
                       onClick={() => onChangeTheme('light')}
                     >
                       {copy.drawer.themeLight}
@@ -503,14 +505,14 @@ export function SettingsContent({
                   </div>
                 </div>
 
-                <div className="switch-row">
-                  <span className="advanced-label">{copy.drawer.language}</span>
-                  <div className="compact-segmented" role="radiogroup" aria-label={copy.drawer.language}>
+                <div className="advanced-block">
+                  <span className="advanced-sublabel">{copy.drawer.language}</span>
+                  <div className="full-segmented" role="radiogroup" aria-label={copy.drawer.language}>
                     <button
                       type="button"
                       role="radio"
                       aria-checked={language === 'en'}
-                      className={`compact-segment-btn${language === 'en' ? ' is-active' : ''}`}
+                      className={`full-segment-btn${language === 'en' ? ' is-active' : ''}`}
                       onClick={() => onChangeLanguage('en')}
                     >
                       EN
@@ -519,7 +521,7 @@ export function SettingsContent({
                       type="button"
                       role="radio"
                       aria-checked={language === 'ru'}
-                      className={`compact-segment-btn${language === 'ru' ? ' is-active' : ''}`}
+                      className={`full-segment-btn${language === 'ru' ? ' is-active' : ''}`}
                       onClick={() => onChangeLanguage('ru')}
                     >
                       RU
@@ -527,14 +529,14 @@ export function SettingsContent({
                   </div>
                 </div>
 
-                <div className="switch-row">
-                  <span className="advanced-label">{copy.drawer.basemap}</span>
-                  <div className="compact-segmented" role="radiogroup" aria-label={copy.drawer.basemap}>
+                <div className="advanced-block">
+                  <span className="advanced-sublabel">{copy.drawer.basemap}</span>
+                  <div className="full-segmented" role="radiogroup" aria-label={copy.drawer.basemap}>
                     <button
                       type="button"
                       role="radio"
                       aria-checked={basemap === 'clean'}
-                      className={`compact-segment-btn${basemap === 'clean' ? ' is-active' : ''}`}
+                      className={`full-segment-btn${basemap === 'clean' ? ' is-active' : ''}`}
                       onClick={() => onChangeBasemap('clean')}
                     >
                       {copy.drawer.basemapClean}
@@ -543,7 +545,7 @@ export function SettingsContent({
                       type="button"
                       role="radio"
                       aria-checked={basemap === 'osm'}
-                      className={`compact-segment-btn${basemap === 'osm' ? ' is-active' : ''}`}
+                      className={`full-segment-btn${basemap === 'osm' ? ' is-active' : ''}`}
                       onClick={() => onChangeBasemap('osm')}
                     >
                       {copy.drawer.basemapOsm}
@@ -560,19 +562,19 @@ export function SettingsContent({
                 className={`tonal-action-btn${isRegionSelectMode ? ' is-active' : ''}`}
                 onClick={onToggleRegionSelect}
               >
-                <SquareDashedMousePointer size={15} />
+                <SquareDashedMousePointer size={15} aria-hidden="true" />
                 <span>{isRegionSelectMode ? copy.drawer.cancelDraw : copy.drawer.drawArea}</span>
               </button>
 
               {hasCustomRegion && (
                 <button type="button" className="tonal-action-btn" onClick={onClearRegion}>
-                  <X size={15} />
+                  <X size={15} aria-hidden="true" />
                   <span>{copy.drawer.clearArea}</span>
                 </button>
               )}
             </div>
 
-            {/* Data sources & freshness popover/disclosure */}
+            {/* Data sources & freshness footer inside Advanced */}
             <div className="sources-footer">
               <div className="sources-summary-row">
                 <div className="sources-meta">
@@ -620,7 +622,7 @@ export function SettingsContent({
                 disabled={isRefreshing}
                 onClick={onRefreshData}
               >
-                <RefreshCw size={14} className={isRefreshing ? 'spin-icon' : undefined} />
+                <RefreshCw size={14} className={isRefreshing ? 'spin-icon' : undefined} aria-hidden="true" />
                 <span>{isRefreshing ? copy.drawer.refreshing : copy.drawer.refreshData}</span>
               </button>
             </div>
@@ -637,11 +639,42 @@ export type SettingsDrawerProps = SettingsContentProps & {
 
 export function SettingsDrawer({ isOpen, ...contentProps }: SettingsDrawerProps) {
   const copy = getCopy(contentProps.language)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!isOpen) return
+    const el = scrollRef.current
+    if (!el) return
+
+    const syncMask = () => {
+      const { scrollTop, clientHeight, scrollHeight } = el
+      const canScroll = scrollHeight > clientHeight + 2
+      el.classList.toggle('has-scroll-top', canScroll && scrollTop > 2)
+      el.classList.toggle(
+        'has-scroll-bottom',
+        canScroll && scrollTop + clientHeight < scrollHeight - 2,
+      )
+    }
+
+    syncMask()
+    el.addEventListener('scroll', syncMask, { passive: true })
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncMask) : null
+    ro?.observe(el)
+    const mo = typeof MutationObserver !== 'undefined' ? new MutationObserver(syncMask) : null
+    mo?.observe(el, { childList: true, subtree: true })
+
+    return () => {
+      el.removeEventListener('scroll', syncMask)
+      ro?.disconnect()
+      mo?.disconnect()
+    }
+  }, [isOpen])
+
   if (!isOpen) return null
 
   return (
     <aside className="floating-drawer" aria-label={copy.drawer.title}>
-      <div className="floating-panel-scroll">
+      <div ref={scrollRef} className="drawer-scroll scroll-mask">
         <SettingsContent {...contentProps} />
       </div>
     </aside>

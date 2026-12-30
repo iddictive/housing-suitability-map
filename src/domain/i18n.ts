@@ -630,11 +630,11 @@ export function formatDistance(meters: number, lang: AppLanguage): string {
   const safeMeters = Math.max(0, meters)
   const units = COPY[lang].units
   if (safeMeters < 1000) {
-    return `${Math.round(safeMeters)} ${units.meters}`
+    return `${Math.round(safeMeters)}\u00A0${units.meters}`
   }
   const km = safeMeters / 1000
   const formatted = km >= 10 ? km.toFixed(0) : km.toFixed(1)
-  return `${formatted} ${units.kilometers}`
+  return `${formatted}\u00A0${units.kilometers}`
 }
 
 export function formatGridMeters(meters: number, lang: AppLanguage): string {

@@ -347,6 +347,24 @@ export function MobileBottomSheet({
   useEffect(() => {
     const bodyEl = bodyRef.current
     if (!bodyEl) return
+
+    const syncMask = () => {
+      const { scrollTop, clientHeight, scrollHeight } = bodyEl
+      const canScroll = scrollHeight > clientHeight + 2
+      bodyEl.classList.toggle('has-scroll-top', canScroll && scrollTop > 2)
+      bodyEl.classList.toggle(
+        'has-scroll-bottom',
+        canScroll && scrollTop + clientHeight < scrollHeight - 2,
+      )
+    }
+
+    syncMask()
+    bodyEl.addEventListener('scroll', syncMask, { passive: true })
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncMask) : null
+    ro?.observe(bodyEl)
+    const mo = typeof MutationObserver !== 'undefined' ? new MutationObserver(syncMask) : null
+    mo?.observe(bodyEl, { childList: true, subtree: true })
+
     let touchStartY = 0
     const onTouchStart = (event: TouchEvent) => {
       if (event.touches.length === 1) {
@@ -363,6 +381,9 @@ export function MobileBottomSheet({
     bodyEl.addEventListener('touchstart', onTouchStart, { passive: true })
     bodyEl.addEventListener('touchmove', onTouchMove, { passive: false })
     return () => {
+      bodyEl.removeEventListener('scroll', syncMask)
+      ro?.disconnect()
+      mo?.disconnect()
       bodyEl.removeEventListener('touchstart', onTouchStart)
       bodyEl.removeEventListener('touchmove', onTouchMove)
     }
@@ -518,10 +539,10 @@ export function MobileBottomSheet({
           </div>
         </div>
 
-        {/* Always-mounted single internal scroll owner with pull-down-from-top collapse handoff */}
+        {/* Always-mounted single internal scroll owner with fade mask & pull-down collapse handoff */}
         <div
           ref={bodyRef}
-          className={`mobile-sheet-body${detent === 'peek' ? ' is-scroll-locked' : ''}`}
+          className={`mobile-sheet-body scroll-mask${detent === 'peek' ? ' is-scroll-locked' : ''}`}
           style={
             { '--sheet-body-bottom-pad': `${bodyBottomPad}px` } as React.CSSProperties
           }

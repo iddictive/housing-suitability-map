@@ -20,11 +20,16 @@ import type {
 } from '../../domain/types'
 
 type ZoomAnimationMap = ReturnType<typeof useMap> & {
+  _animatingZoom?: boolean
   _latLngToNewLayerPoint?: (
     latlng: L.LatLngExpression,
     zoom: number,
     center: ZoomAnimEvent['center'],
   ) => LeafletPoint
+}
+
+function isMapZoomAnimating(map: ZoomAnimationMap): boolean {
+  return Boolean(map._animatingZoom)
 }
 
 const DEG_TO_RAD = Math.PI / 180
@@ -684,7 +689,7 @@ export function SuitabilityCanvasOverlay({
 
     let frameId = 0
     let isInteracting = false
-    let isZoomAnimating = false
+    const animatedMap = map as ZoomAnimationMap
 
     const cancelPendingFrame = () => {
       if (frameId) {
@@ -694,7 +699,7 @@ export function SuitabilityCanvasOverlay({
     }
 
     const drawNow = (interactiveMode: boolean) => {
-      if (isZoomAnimating || !visibleRef.current) {
+      if (isMapZoomAnimating(animatedMap) || !visibleRef.current) {
         return
       }
       renderPaddedOverlayCanvas(
@@ -724,7 +729,7 @@ export function SuitabilityCanvasOverlay({
 
     // Synchronous 0ms GPU transform sync on EVERY zoom/move frame (100% lockstep with flyTo & pan)
     const syncTransform = () => {
-      if (isZoomAnimating || !visibleRef.current) {
+      if (isMapZoomAnimating(animatedMap) || !visibleRef.current) {
         return
       }
       const { drawnTopLeftLatLng, drawnZoom, cssWidth, cssHeight } = renderState
@@ -770,17 +775,17 @@ export function SuitabilityCanvasOverlay({
     }
 
     // CSS wheel/button zoom animation lockstep via _latLngToNewLayerPoint
+    // Guard with map._animatingZoom because Leaflet can synchronously finish zoomend inside an earlier zoomanim listener
     const handleZoomAnimation = (event: ZoomAnimEvent) => {
-      const animatedMap = map as ZoomAnimationMap
       const { drawnTopLeftLatLng, drawnZoom } = renderState
       if (
+        !isMapZoomAnimating(animatedMap) ||
         !drawnTopLeftLatLng ||
         drawnZoom === null ||
         typeof animatedMap._latLngToNewLayerPoint !== 'function'
       ) {
         return
       }
-      isZoomAnimating = true
       isInteracting = true
       cancelPendingFrame()
       const scale = map.getZoomScale(event.zoom, drawnZoom)
@@ -790,14 +795,12 @@ export function SuitabilityCanvasOverlay({
 
     // Settled full-resolution synchronous redraw (resets scale = 1 & anchor with zero 1-frame flash)
     const handleViewSettled = () => {
-      isZoomAnimating = false
       isInteracting = false
       cancelPendingFrame()
       drawNow(false)
     }
 
     const handleViewResetOrResize = () => {
-      isZoomAnimating = false
       isInteracting = false
       renderState.lastSettledKey = ''
       cancelPendingFrame()

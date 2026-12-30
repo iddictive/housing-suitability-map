@@ -278,6 +278,156 @@ export const pointInLatLngRing = (point: LatLng, ring: LatLng[]): boolean => {
 }
 
 /**
+ * Finds a point strictly inside a simple polygon ring (handles concave islands/peninsulas
+ * like Manhattan or Roosevelt Island where the bbox center may fall in water).
+ */
+export const polygonInteriorPoint = (ring: LatLng[]): LatLng | null => {
+  if (ring.length < 3) return null
+  const bbox = computePointsBbox(ring)
+  if (!bbox) return null
+
+  const center: LatLng = {
+    lat: (bbox.south + bbox.north) * 0.5,
+    lng: (bbox.west + bbox.east) * 0.5,
+  }
+  if (pointInLatLngRing(center, ring)) {
+    return center
+  }
+
+  const latSpan = bbox.north - bbox.south
+  const lngSpan = bbox.east - bbox.west
+  if (latSpan > 1e-8 && lngSpan > 1e-8) {
+    const steps = 7
+    for (let r = 0; r < steps; r += 1) {
+      const lat = bbox.south + ((r + 0.5) / steps) * latSpan
+      for (let c = 0; c < steps; c += 1) {
+        const lng = bbox.west + ((c + 0.5) / steps) * lngSpan
+        const probe = { lat, lng }
+        if (pointInLatLngRing(probe, ring)) {
+          return probe
+        }
+      }
+    }
+  }
+
+  // Fallback for ultra-thin rings: check midpoints of short chords
+  const n = ring.length
+  const step = Math.max(1, Math.floor(n / 16))
+  for (let i = 0; i < n; i += step) {
+    const a = ring[i]
+    const b = ring[(i + 2) % n]
+    const mid = { lat: (a.lat + b.lat) * 0.5, lng: (a.lng + b.lng) * 0.5 }
+    if (pointInLatLngRing(mid, ring)) {
+      return mid
+    }
+  }
+
+  return null
+}
+
+/**
+ * Verifies that `innerRing` is genuinely contained inside `outerRing` without protruding
+ * outside `outerRing`. Critical for Canvas2D `fill('evenodd')` cutouts: any hole that
+ * extends outside its parent outer polygon has odd winding parity (0 + 1 = 1) and would
+ * erase land outside the outer polygon (e.g. a tiny river polygon erasing Manhattan Island).
+ */
+export const ringContainedInPolygon = (
+  innerRing: LatLng[],
+  outerRing: LatLng[],
+  outerBbox: MapBounds,
+  boundsRef?: MapBounds,
+): boolean => {
+  if (innerRing.length < 3 || outerRing.length < 3) return false
+  const innerBbox = computePointsBbox(innerRing)
+  if (!innerBbox || !boundsContainBounds(outerBbox, innerBbox, 1e-4)) {
+    return false
+  }
+
+  const ref = boundsRef ?? outerBbox
+  const innerArea = approximatePolygonAreaSqm(innerRing, ref)
+  const outerArea = approximatePolygonAreaSqm(outerRing, ref)
+  if (innerArea <= 1 || outerArea <= 1 || innerArea >= outerArea * 0.995) {
+    return false
+  }
+
+  const interior = polygonInteriorPoint(innerRing)
+  if (!interior || !pointInLatLngRing(interior, outerRing)) {
+    return false
+  }
+
+  // Sample vertices around innerRing nudged slightly inward toward its interior point
+  // so shared clipped bbox edges don't trigger boundary ambiguity, while any genuine
+  // protrusion outside outerRing is immediately rejected.
+  const n = innerRing.length
+  const sampleStep = Math.max(1, Math.floor(n / 32))
+  for (let i = 0; i < n; i += sampleStep) {
+    const v = innerRing[i]
+    const nudged: LatLng = {
+      lat: v.lat + (interior.lat - v.lat) * 0.02,
+      lng: v.lng + (interior.lng - v.lng) * 0.02,
+    }
+    if (!pointInLatLngRing(nudged, outerRing)) {
+      return false
+    }
+  }
+
+  return true
+}
+
+/**
+ * Filters and deduplicates polygon holes so every returned hole is strictly contained
+ * inside `outerRing` and no two holes overlap (preventing even-odd parity inversions
+ * where 1 outer + 2 overlapping holes = 3 (odd) re-erases an island).
+ */
+export const sanitizePolygonHoles = (
+  outerRing: LatLng[],
+  candidateHoles: LatLng[][],
+  boundsRef?: MapBounds,
+): LatLng[][] => {
+  if (outerRing.length < 3 || candidateHoles.length === 0) {
+    return []
+  }
+  const outerBbox = computePointsBbox(outerRing)
+  if (!outerBbox) {
+    return []
+  }
+
+  const accepted: Array<{ ring: LatLng[]; bbox: MapBounds; interior: LatLng }> = []
+
+  for (let i = 0; i < candidateHoles.length; i += 1) {
+    const hole = candidateHoles[i]
+    if (!ringContainedInPolygon(hole, outerRing, outerBbox, boundsRef)) {
+      continue
+    }
+    const bbox = computePointsBbox(hole)
+    const interior = polygonInteriorPoint(hole)
+    if (!bbox || !interior) {
+      continue
+    }
+
+    let overlapsExisting = false
+    for (let j = 0; j < accepted.length; j += 1) {
+      const prev = accepted[j]
+      if (!boundsIntersect(prev.bbox, bbox)) continue
+      if (
+        pointInLatLngRing(interior, prev.ring) ||
+        pointInLatLngRing(prev.interior, hole)
+      ) {
+        overlapsExisting = true
+        break
+      }
+    }
+    if (overlapsExisting) {
+      continue
+    }
+
+    accepted.push({ ring: hole, bbox, interior })
+  }
+
+  return accepted.map((entry) => entry.ring)
+}
+
+/**
  * Sutherland-Hodgman polygon ring clipping against an axis-aligned MapBounds rectangle.
  * Drops polygons entirely outside bounds in O(1) after bbox check and clips huge
  * coastlines (e.g. 100k-vertex ocean polygons) down to a few hundred vertices.

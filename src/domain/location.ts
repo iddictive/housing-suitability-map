@@ -13,6 +13,7 @@ import {
   computePointsBbox,
   genericCityCheckpoints,
   limitBoundsAroundCenter,
+  pointInLatLngRing,
   simplifyPolygonRingMeters,
 } from './geo'
 import type {
@@ -502,6 +503,112 @@ const clampZipBounds = (rawBounds: MapBounds | null, center: LatLng): MapBounds 
   return candidate
 }
 
+const pointInAnyArea = (point: LatLng, areas: PolygonArea[]): boolean => {
+  for (let i = 0; i < areas.length; i += 1) {
+    const area = areas[i]
+    if (!pointInLatLngRing(point, area.points)) continue
+    if (area.holes && area.holes.some((hole) => pointInLatLngRing(point, hole))) {
+      continue
+    }
+    return true
+  }
+  return false
+}
+
+/**
+ * When a mega-city's geocoder pin sits near its edge (e.g. NYC City Hall beside New Jersey,
+ * Chicago along Lake Michigan, SF along the bay/ocean), nudge the capped bounding box gently
+ * toward the city's in-polygon land mass so we frame urban neighborhoods instead of blank voids.
+ */
+const reframeMegaCityBounds = (
+  limitedBounds: MapBounds,
+  fullBounds: MapBounds | null,
+  center: LatLng,
+  areas: PolygonArea[],
+): MapBounds => {
+  if (areas.length === 0) return limitedBounds
+  const latSpan = limitedBounds.north - limitedBounds.south
+  const lngSpan = limitedBounds.east - limitedBounds.west
+  if (latSpan <= 0 || lngSpan <= 0) return limitedBounds
+
+  const gridN = 11
+  let inCount = 0
+  let sumLat = 0
+  let sumLng = 0
+
+  for (let r = 0; r < gridN; r += 1) {
+    const lat = limitedBounds.south + ((r + 0.5) / gridN) * latSpan
+    for (let c = 0; c < gridN; c += 1) {
+      const lng = limitedBounds.west + ((c + 0.5) / gridN) * lngSpan
+      if (pointInAnyArea({ lat, lng }, areas)) {
+        inCount += 1
+        sumLat += lat
+        sumLng += lng
+      }
+    }
+  }
+
+  const inFraction = inCount / (gridN * gridN)
+  if (inCount < 5 || inFraction >= 0.72) {
+    return limitedBounds
+  }
+
+  const boxCenter = centerForBounds(limitedBounds)
+  const rawOffsetLat = sumLat / inCount - boxCenter.lat
+  const rawOffsetLng = sumLng / inCount - boxCenter.lng
+  // Only shift an axis that is genuinely lopsided outside the municipality (> 10% of span),
+  // preserving downtown framing on balanced axes (e.g. shift NYC east off NJ without dropping UES/UWS).
+  let dLat = Math.abs(rawOffsetLat) > latSpan * 0.1 ? rawOffsetLat * 0.65 : 0
+  let dLng = Math.abs(rawOffsetLng) > lngSpan * 0.1 ? rawOffsetLng * 0.65 : 0
+  if (dLat === 0 && dLng === 0) {
+    return limitedBounds
+  }
+
+  // Keep the geocoder center comfortably inside the central 68% of the framed bounds
+  const maxShiftLat = latSpan * 0.34
+  const maxShiftLng = lngSpan * 0.34
+  const targetCenterLat = Math.max(
+    center.lat - maxShiftLat,
+    Math.min(center.lat + maxShiftLat, boxCenter.lat + dLat),
+  )
+  const targetCenterLng = Math.max(
+    center.lng - maxShiftLng,
+    Math.min(center.lng + maxShiftLng, boxCenter.lng + dLng),
+  )
+  dLat = targetCenterLat - boxCenter.lat
+  dLng = targetCenterLng - boxCenter.lng
+
+  let south = limitedBounds.south + dLat
+  let north = limitedBounds.north + dLat
+  let west = limitedBounds.west + dLng
+  let east = limitedBounds.east + dLng
+
+  if (fullBounds) {
+    if (south < fullBounds.south) {
+      const fix = fullBounds.south - south
+      south += fix
+      north += fix
+    } else if (north > fullBounds.north) {
+      const fix = north - fullBounds.north
+      south -= fix
+      north -= fix
+    }
+    if (west < fullBounds.west) {
+      const fix = fullBounds.west - west
+      west += fix
+      east += fix
+    } else if (east > fullBounds.east) {
+      const fix = east - fullBounds.east
+      west -= fix
+      east -= fix
+    }
+  }
+
+  // Final safety check: geocoder center must remain inside the shifted bounds
+  const candidate: MapBounds = { south, west, north, east }
+  return boundsContainPoint(candidate, center) ? candidate : limitedBounds
+}
+
 const cityConfigFromNominatimPlace = (
   place: NominatimPlace,
   fallbackLabel: string,
@@ -548,8 +655,19 @@ const cityConfigFromNominatimPlace = (
     const canUseBoundaryBounds =
       rawAreas.length > 0 && hasFiniteBounds && latSpan <= 0.45 && lngSpan <= 0.55
 
-    safeBounds = canUseBoundaryBounds ? parsedBounds : limitedBounds
-    dataBounds = canUseBoundaryBounds && (latSpan > 0.16 || lngSpan > 0.2) ? limitedBounds : undefined
+    const framedLimitedBounds =
+      rawAreas.length > 0 && (!canUseBoundaryBounds || latSpan > 0.16 || lngSpan > 0.2)
+        ? reframeMegaCityBounds(
+            limitedBounds,
+            hasFiniteBounds ? parsedBounds : null,
+            center,
+            rawAreas,
+          )
+        : limitedBounds
+
+    safeBounds = canUseBoundaryBounds ? parsedBounds : framedLimitedBounds
+    dataBounds =
+      canUseBoundaryBounds && (latSpan > 0.16 || lngSpan > 0.2) ? framedLimitedBounds : undefined
     boundaryAreas = rawAreas.length > 0 ? rawAreas : undefined
   }
 
@@ -971,7 +1089,7 @@ export async function searchLocationQuery(
     params.set('countrycodes', countrycodes)
   }
 
-  const cacheKey = `geocode-v2:${countrycodes ?? 'any'}:${searchQ.toLowerCase()}`
+  const cacheKey = `geocode-v3:${countrycodes ?? 'any'}:${searchQ.toLowerCase()}`
   const places = await fetchNominatim(params, cacheKey, signal)
   if (signal?.aborted) {
     return null

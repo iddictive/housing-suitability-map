@@ -279,7 +279,7 @@ export function TopSearchBar({
     <header ref={containerRef} className="top-command-desktop">
       {searchOmnibox}
 
-      {layerSegmented}
+      <div className="floating-layer-pill">{layerSegmented}</div>
 
       <button
         type="button"

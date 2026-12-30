@@ -156,6 +156,7 @@ const VECTOR_PALETTES: Record<ThemeMode, VectorPalette> = {
 }
 
 type AnimatedLeafletMap = LeafletMap & {
+  _animatingZoom?: boolean
   _latLngToNewLayerPoint?: (
     latlng: L.LatLngExpression,
     zoom: number,
@@ -542,7 +543,6 @@ function OpenFreeMapVectorLayers({
     const labelsContainer = createVectorPaneContainer(labelsPane, initSize.x, initSize.y)
 
     let disposed = false
-    let isZoomAnimating = false
     let drawnZoom = map.getZoom()
     let drawnTopLeftLatLng = map.layerPointToLatLng(map.containerPointToLayerPoint([0, 0]))
     let lastSyncKey = ''
@@ -553,9 +553,10 @@ function OpenFreeMapVectorLayers({
     let startFrameId = 0
     let startTimerId = 0
     let labelsFrameId = 0
+    const animatedMap = map as AnimatedLeafletMap
 
     const syncAtRest = (force: boolean, flushSync: boolean) => {
-      if (disposed || isZoomAnimating) {
+      if (disposed || animatedMap._animatingZoom) {
         return
       }
       const topLeft = map.containerPointToLayerPoint([0, 0])
@@ -586,7 +587,7 @@ function OpenFreeMapVectorLayers({
     // use pure 0ms GPU CSS transform lockstep (zero WebGL stalls during animation!).
     // Otherwise (pan or zoom-out past edges), re-anchor & let MapLibre repaint cleanly on rAF.
     const handleMoveOrZoom = () => {
-      if (disposed || isZoomAnimating) {
+      if (disposed || animatedMap._animatingZoom) {
         return
       }
       const currentZoom = map.getZoom()
@@ -614,11 +615,12 @@ function OpenFreeMapVectorLayers({
     }
 
     const handleZoomAnimation = (event: ZoomAnimEvent) => {
-      const animatedMap = map as AnimatedLeafletMap
-      if (typeof animatedMap._latLngToNewLayerPoint !== 'function') {
+      if (
+        !animatedMap._animatingZoom ||
+        typeof animatedMap._latLngToNewLayerPoint !== 'function'
+      ) {
         return
       }
-      isZoomAnimating = true
       lastSyncKey = ''
       const scale = map.getZoomScale(event.zoom, drawnZoom)
       const pos = animatedMap._latLngToNewLayerPoint(drawnTopLeftLatLng, event.zoom, event.center)
@@ -627,7 +629,6 @@ function OpenFreeMapVectorLayers({
     }
 
     const handleSettled = () => {
-      isZoomAnimating = false
       syncAtRest(true, true)
     }
 
@@ -639,7 +640,6 @@ function OpenFreeMapVectorLayers({
       labelsContainer.style.height = `${nextSize.y}px`
       baseMap?.resize()
       labelsMap?.resize()
-      isZoomAnimating = false
       syncAtRest(true, true)
     }
 
