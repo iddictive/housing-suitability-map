@@ -56,6 +56,10 @@
   --shadow-sheet: inset 0 1px 0 0 rgba(255, 255, 255, 0.09), 0 -6px 18px rgba(0, 0, 0, 0.48);
 
   /* Luminous semantic tones (APCA contrast calibrated on obsidian) */
+  --tone-top: #4da6ff;
+  --tone-top-bg: rgba(77, 166, 255, 0.15);
+  --tone-top-fill: rgba(77, 166, 255, 0.14);
+  --tone-top-wash: rgba(77, 166, 255, 0.1);
   --tone-strong: #4ad295;
   --tone-strong-bg: rgba(74, 210, 149, 0.14);
   --tone-strong-fill: rgba(74, 210, 149, 0.125);
@@ -163,6 +167,10 @@
   --shadow-sheet: inset 0 1px 0 0 rgba(15, 23, 42, 0.07), 0 -4px 16px rgba(15, 23, 42, 0.08);
 
   /* Semantic tones (WCAG >= 4.8:1 on warm frosted stone) */
+  --tone-top: #1b74e8;
+  --tone-top-bg: rgba(27, 116, 232, 0.11);
+  --tone-top-fill: rgba(27, 116, 232, 0.13);
+  --tone-top-wash: rgba(27, 116, 232, 0.085);
   --tone-strong: #0e7a57;
   --tone-strong-bg: rgba(14, 122, 87, 0.1);
   --tone-strong-fill: rgba(14, 122, 87, 0.115);

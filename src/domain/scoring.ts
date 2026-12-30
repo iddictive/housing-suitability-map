@@ -906,16 +906,16 @@ const noiseSegmentParams = (
     return { hard: 40, soft: 240, floorScore: 0.3 }
   }
   if (roadClass === 'motorway') {
-    return { hard: 50, soft: 520, floorScore: 0.08 }
+    return { hard: 60, soft: 560, floorScore: 0.05 }
   }
   if (roadClass === 'trunk') {
-    return { hard: 35, soft: 260, floorScore: 0.18 }
+    return { hard: 42, soft: 320, floorScore: 0.12 }
   }
   if (roadClass === 'primary' || !roadClass) {
-    return { hard: 22, soft: 160, floorScore: 0.38 }
+    return { hard: 30, soft: 210, floorScore: 0.24 }
   }
   if (roadClass === 'secondary') {
-    return { hard: 14, soft: 85, floorScore: 0.68 }
+    return { hard: 22, soft: 125, floorScore: 0.44 }
   }
   // Ignore residential/tertiary roads so quiet urban streets never get false noise penalties
   return null
@@ -930,18 +930,20 @@ const transportNoiseScoreWithParams = (
   if (!Number.isFinite(distanceMeters) || distanceMeters >= soft) return 1
   if (distanceMeters <= hard) return floorScore
   const recovery = (distanceMeters - hard) / (soft - hard)
-  return clamp(floorScore + Math.pow(recovery, 0.85) * (1 - floorScore))
+  // Concave acoustic-shielding recovery (0.65): harsh 1st-line penalty right on the boulevard,
+  // crisp recovery behind the first row of residential buildings 1 block inward.
+  return clamp(floorScore + Math.pow(recovery, 0.65) * (1 - floorScore))
 }
 
 const trafficNoiseParams = (aadt: number) => {
-  if (aadt < 10_000) {
-    return { hard: 12, soft: 70, floorScore: 0.8 }
+  if (aadt < 8_000) {
+    return { hard: 12, soft: 65, floorScore: 0.8 }
   }
-  const t = clamp((aadt - 10_000) / Math.max(1, TRAFFIC_MAX_AADT - 10_000))
+  const t = clamp((aadt - 8_000) / Math.max(1, TRAFFIC_MAX_AADT - 8_000))
   const mega = aadt > TRAFFIC_MAX_AADT ? clamp((aadt - TRAFFIC_MAX_AADT) / 115_000) : 0
-  const hard = 18 + t * 30 + mega * 14
-  const soft = 95 + t * 355 + mega * 120
-  const floorScore = clamp(0.68 - Math.pow(t, 0.72) * 0.56 - mega * 0.04, 0.08, 0.68)
+  const hard = 20 + t * 34 + mega * 14
+  const soft = 110 + t * 370 + mega * 120
+  const floorScore = clamp(0.56 - Math.pow(t, 0.72) * 0.48 - mega * 0.04, 0.05, 0.56)
   return { hard, soft, floorScore }
 }
 
@@ -954,12 +956,12 @@ const trafficNoiseScoreWithParams = (
   if (distanceMeters <= hard) return floorScore
   if (distanceMeters >= soft) return 1
   const recovery = (distanceMeters - hard) / (soft - hard)
-  return clamp(floorScore + Math.pow(recovery, 0.82) * (1 - floorScore))
+  return clamp(floorScore + Math.pow(recovery, 0.65) * (1 - floorScore))
 }
 
 /**
  * Non-compensatory hazard penalty multiplier shared between mixField and analyzePoint:
- * high transit/center access cannot wash out severe violent crime, highway roar, or heavy industry.
+ * high transit/center access cannot wash out severe violent crime, highway/boulevard roar, or heavy industry.
  */
 const computeHazardMultiplier = (
   noiseScore: number,
@@ -972,8 +974,8 @@ const computeHazardMultiplier = (
       ? 0.46 + 0.54 * smoothstep(0.05, 0.4, crimeScore)
       : 1
   const noiseMult =
-    noiseScore < 0.42
-      ? 0.54 + 0.46 * smoothstep(0.08, 0.42, noiseScore)
+    noiseScore < 0.52
+      ? 0.66 + 0.34 * smoothstep(0.05, 0.52, noiseScore)
       : 1
   return Math.max(0.24, crimeMult * noiseMult * industrialMult)
 }
@@ -3050,8 +3052,9 @@ export class ScoringEngine {
       }
     }
 
-    // Robust percentile normalization (p5..p95) for 'relative' mode so single downtown
-    // outliers never squash 90% of a smaller town into red; raw rubric for 'absolute' mode.
+    // Robust percentile normalization (p5..p98.5) for 'relative' mode: reserves the elite
+    // blue 88..100 tier for truly top quiet/safe/walkable residential blocks while preventing
+    // single outliers from squashing smaller towns; raw rubric for 'absolute' mode.
     let normLow = minHabitable
     let normHigh = maxHabitable
     if (habitableCellCount > 10) {
@@ -3064,10 +3067,10 @@ export class ScoringEngine {
       }
       habitableVals.sort()
       const p5 = habitableVals[Math.floor((habitableCellCount - 1) * 0.05)]
-      const p95 = habitableVals[Math.floor((habitableCellCount - 1) * 0.95)]
-      if (p95 - p5 >= 0.02) {
+      const p985 = habitableVals[Math.floor((habitableCellCount - 1) * 0.985)]
+      if (p985 - p5 >= 0.02) {
         normLow = p5
-        normHigh = p95
+        normHigh = p985
       }
     }
 
@@ -3128,8 +3131,9 @@ export class ScoringEngine {
       )
     }
 
-    // Pre-compute masked Gaussian-smoothed suitability scores so Canvas2D upload is sub-2ms
-    const smoothedScores = maskedSeparableGaussianBlur(scores, eligibleMask, sf.cols, sf.rows, 2, 1.25)
+    // Crisp local masked Gaussian smoothing (radius=1, sigma=0.72) preserves street-level
+    // boulevard noise corridors next to quiet 1-block-in residential streets.
+    const smoothedScores = maskedSeparableGaussianBlur(scores, eligibleMask, sf.cols, sf.rows, 1, 0.72)
 
     this.lastMinScore = canNormalize ? normLow : 0
     this.lastMaxScore = canNormalize ? normHigh : 1

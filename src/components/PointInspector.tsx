@@ -64,6 +64,7 @@ const FACTOR_ICONS: Record<CriterionId | 'land', typeof TreePine> = {
 }
 
 function scoreTextToken(score: number): string {
+  if (score >= 86) return 'var(--tone-top)'
   if (score >= 70) return 'var(--tone-strong)'
   if (score >= 52) return 'var(--tone-balanced)'
   if (score >= 36) return 'var(--tone-caution)'
@@ -71,6 +72,7 @@ function scoreTextToken(score: number): string {
 }
 
 function scoreFillToken(score: number): string {
+  if (score >= 86) return 'var(--tone-top-fill)'
   if (score >= 70) return 'var(--tone-strong-fill)'
   if (score >= 52) return 'var(--tone-balanced-fill)'
   if (score >= 36) return 'var(--tone-caution-fill)'
@@ -78,6 +80,7 @@ function scoreFillToken(score: number): string {
 }
 
 function scoreWashToken(score: number): string {
+  if (score >= 86) return 'var(--tone-top-wash)'
   if (score >= 70) return 'var(--tone-strong-wash)'
   if (score >= 52) return 'var(--tone-balanced-wash)'
   if (score >= 36) return 'var(--tone-caution-wash)'
@@ -306,7 +309,7 @@ export function PointInspectorBody({
                   </span>
                   <span
                     className="pinned-row-score tabular-num"
-                    style={{ color: scoreTextToken(site.score) }}
+                    style={{ color: scoreTextToken(Math.round(site.score)) }}
                   >
                     {Math.round(site.score)}
                   </span>

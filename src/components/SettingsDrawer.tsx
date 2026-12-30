@@ -93,6 +93,7 @@ const CRITERION_ICONS: Record<CriterionId, typeof TreePine> = {
 const STAGE_ORDER: readonly LoadStageId[] = ['osm', 'crime', 'noise', 'traffic', 'buildings', 'registry']
 
 function scoreTextToken(score: number): string {
+  if (score >= 86) return 'var(--tone-top)'
   if (score >= 70) return 'var(--tone-strong)'
   if (score >= 52) return 'var(--tone-balanced)'
   if (score >= 36) return 'var(--tone-caution)'

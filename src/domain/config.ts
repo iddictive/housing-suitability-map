@@ -582,8 +582,8 @@ export type ScoreBandDefinition = {
 }
 
 /**
- * Refined cartographic score bands (terracotta-coral -> warm amber -> sage-emerald)
- * replacing the harsh neon rainbow ramp.
+ * High-dynamic-range cartographic score bands:
+ * crimson -> terracotta -> amber -> emerald -> teal-cyan -> luminous cerulean blue.
  */
 export const SCORE_BANDS: readonly ScoreBandDefinition[] = [
   { id: 'non-residential', min: 0, max: 0, range: '0', label: 'Non-residential', color: '#a8332a', rgb: [168, 51, 42] },
@@ -594,6 +594,6 @@ export const SCORE_BANDS: readonly ScoreBandDefinition[] = [
   { id: 'average', min: 51, max: 60, range: '51-60', label: 'Average', color: '#d8be48', rgb: [216, 190, 72] },
   { id: 'good', min: 61, max: 70, range: '61-70', label: 'Good', color: '#78b85e', rgb: [120, 184, 94] },
   { id: 'very-good', min: 71, max: 80, range: '71-80', label: 'Very good', color: '#39a86c', rgb: [57, 168, 108] },
-  { id: 'excellent', min: 81, max: 90, range: '81-90', label: 'Excellent', color: '#1f9868', rgb: [31, 152, 104] },
-  { id: 'top', min: 91, max: 100, range: '91-100', label: 'Top', color: '#137c5b', rgb: [19, 124, 91] },
+  { id: 'excellent', min: 81, max: 90, range: '81-90', label: 'Excellent', color: '#1ca8b8', rgb: [28, 168, 184] },
+  { id: 'top', min: 91, max: 100, range: '91-100', label: 'Top', color: '#3b8df6', rgb: [59, 141, 246] },
 ] as const

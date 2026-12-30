@@ -6,19 +6,22 @@ type Oklab = readonly [L: number, a: number, b: number]
 const LUT_SIZE = 256
 
 /**
- * Editorial cartographic ramps tuned for Dark Gray Canvas default and Light Gray Canvas:
- * - suitability: luminous coral (#dc5842) -> golden amber (#ecb844) -> sage-emerald (#2ab87c)
+ * High-dynamic-range editorial cartographic ramps tuned for Dark Obsidian and Light Stone:
+ * - suitability: crimson (#b5322d) -> terracotta (#d65439) -> amber (#e6a63c) ->
+ *                yellow-green (#96bf4b) -> emerald (#29b372) -> teal-cyan (#17a8ba) ->
+ *                luminous cerulean-cobalt blue (#2692f2 -> #4f86ff) for elite 86–100 pockets
  * - risk:        cool neutral -> warm amber (#ee9430) -> clear crimson (#c62428)
  * - opportunity: pale slate -> seafoam -> luminous teal (#14ae9e) -> deep emerald-teal (#0e8a80)
  */
 const SUITABILITY_STOPS: readonly RgbStop[] = [
-  [0.0, 204, 66, 58],
-  [0.16, 220, 88, 66],
-  [0.34, 235, 138, 62],
-  [0.5, 236, 184, 68],
-  [0.68, 118, 198, 110],
-  [0.85, 42, 184, 124],
-  [1.0, 20, 154, 108],
+  [0.0, 181, 50, 45],
+  [0.22, 214, 84, 57],
+  [0.42, 230, 166, 60],
+  [0.6, 150, 191, 75],
+  [0.74, 41, 179, 114],
+  [0.85, 23, 168, 186],
+  [0.93, 38, 146, 242],
+  [1.0, 79, 134, 255],
 ]
 
 const RISK_STOPS: readonly RgbStop[] = [
@@ -167,7 +170,10 @@ export function cssColorForScore(score0to100: number): string {
 }
 
 export function getLayerGradientCss(mode: LayerMode, theme: ThemeMode): string {
-  const samplePoints = [0, 0.16, 0.33, 0.5, 0.67, 0.84, 1]
+  const samplePoints =
+    mode === 'suitability'
+      ? [0, 0.12, 0.24, 0.36, 0.48, 0.6, 0.72, 0.82, 0.89, 0.95, 1]
+      : [0, 0.16, 0.33, 0.5, 0.67, 0.84, 1]
   const darkBase: readonly [number, number, number] = [24, 27, 34]
 
   const cssStops = samplePoints.map((t) => {

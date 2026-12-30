@@ -38,9 +38,10 @@ const ROAD_SURFACE_NO_GO_BUFFER_METERS = 12
 
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
   'https://lz4.overpass-api.de/api/interpreter',
   'https://z.overpass-api.de/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ]
 
 const USER_AGENT = 'housing-suitability-map-seed-generator/2.0'
@@ -839,7 +840,7 @@ function parseLandAndTransport(elements, clipBounds) {
         ? 'airport'
         : isSurfaceNoiseRail
           ? 'rail'
-          : highway && ['motorway', 'trunk', 'primary'].includes(highway)
+          : highway && ['motorway', 'trunk', 'primary', 'secondary'].includes(highway)
             ? 'road'
             : null
     const noiseClass = noiseKind === 'rail' ? railway : highway
@@ -922,9 +923,10 @@ function parseLandAndTransport(elements, clipBounds) {
   for (const [bucketKey, rawParts] of rawNoiseByBucket.entries()) {
     const [kind, roadClass] = bucketKey.split('|')
     const stitched = stitchPolylines(rawParts, 0.00022)
+    const tol = kind === 'airport' ? 40 : roadClass === 'secondary' ? 32 : 28
+    const minLen = kind === 'airport' ? 500 : roadClass === 'secondary' ? 220 : 180
     for (const chain of stitched) {
-      const simp = simplifyPolyline(chain, kind === 'airport' ? 40 : 50, BOSTON_BOUNDS)
-      const minLen = kind === 'airport' ? 500 : 220
+      const simp = simplifyPolyline(chain, tol, BOSTON_BOUNDS)
       if (simp.length < 2 || polylineLengthMeters(simp, BOSTON_BOUNDS) < minLen) continue
       noiseSegments.push({
         id: `n${noiseCounter++}`,
@@ -1241,49 +1243,67 @@ async function fetchResidentialSeedGrid(bounds) {
   }
 }
 
+function loadPreviousV2Seed() {
+  try {
+    if (fs.existsSync(OUTPUT_PATH)) {
+      return JSON.parse(fs.readFileSync(OUTPUT_PATH, 'utf8'))
+    }
+  } catch {
+    // Ignore parse errors
+  }
+  return null
+}
+
 async function main() {
   console.log('Generating compact Greater Boston v2 seed bundle...')
   const clipBounds = expandBoundsMeters(BOSTON_BOUNDS, 350)
-  const legacy = loadLegacySeed()
+  const prevV2 = loadPreviousV2Seed()
+  const legacy = prevV2 ?? loadLegacySeed()
+  const updateTransportOnly = process.argv.includes('--update-transport') && Boolean(prevV2)
   const bbox = `${BOSTON_BOUNDS.south},${BOSTON_BOUNDS.west},${BOSTON_BOUNDS.north},${BOSTON_BOUNDS.east}`
 
   // 1. POIs (parks/gardens/reserves + food stores + walkability cafes/bakeries/pharmacies/libraries + nightlife + transit)
   let pois = []
-  try {
-    const poiQuery = `[out:json][timeout:50];(
-      node["leisure"~"^(park|garden|nature_reserve)$"](${bbox});
-      way["leisure"~"^(park|garden|nature_reserve)$"](${bbox});
-      relation["leisure"~"^(park|nature_reserve)$"](${bbox});
-      node["shop"~"^(supermarket|grocery|greengrocer|convenience|organic|health_food|deli|bakery|books)$"](${bbox});
-      way["shop"~"^(supermarket|grocery|greengrocer|convenience|organic)$"](${bbox});
-      relation["shop"="supermarket"](${bbox});
-      node["amenity"~"^(cafe|pharmacy|library)$"](${bbox});
-      node["amenity"~"^(bar|pub|nightclub|music_venue)$"](${bbox});
-      way["amenity"~"^(bar|pub|nightclub|music_venue)$"](${bbox});
-      node["leisure"="nightclub"](${bbox});
-      node["public_transport"~"^(station|stop_position)$"](${bbox});
-      node["railway"~"^(station|subway_entrance|tram_stop)$"](${bbox});
-      way["railway"="station"](${bbox});
-    );out center geom;`
-    const poiEls = await fetchOverpass(poiQuery, 'pois')
-    pois = parsePois(poiEls, clipBounds)
-  } catch (err) {
-    console.warn(`  [pois] live failed (${err.message}), reusing legacy POIs`)
-    pois = (legacy?.main?.pois ?? []).map((p) => ({
-      ...p,
-      lat: round5(p.lat),
-      lng: round5(p.lng),
-      points: undefined,
-    }))
+  if (updateTransportOnly) {
+    pois = prevV2.main.pois
+    console.log(`  [pois] reusing ${pois.length} verified v2 POIs`)
+  } else {
+    try {
+      const poiQuery = `[out:json][timeout:50];(
+        node["leisure"~"^(park|garden|nature_reserve)$"](${bbox});
+        way["leisure"~"^(park|garden|nature_reserve)$"](${bbox});
+        relation["leisure"~"^(park|nature_reserve)$"](${bbox});
+        node["shop"~"^(supermarket|grocery|greengrocer|convenience|organic|health_food|deli|bakery|books)$"](${bbox});
+        way["shop"~"^(supermarket|grocery|greengrocer|convenience|organic)$"](${bbox});
+        relation["shop"="supermarket"](${bbox});
+        node["amenity"~"^(cafe|pharmacy|library)$"](${bbox});
+        node["amenity"~"^(bar|pub|nightclub|music_venue)$"](${bbox});
+        way["amenity"~"^(bar|pub|nightclub|music_venue)$"](${bbox});
+        node["leisure"="nightclub"](${bbox});
+        node["public_transport"~"^(station|stop_position)$"](${bbox});
+        node["railway"~"^(station|subway_entrance|tram_stop)$"](${bbox});
+        way["railway"="station"](${bbox});
+      );out center geom;`
+      const poiEls = await fetchOverpass(poiQuery, 'pois')
+      pois = parsePois(poiEls, clipBounds)
+    } catch (err) {
+      console.warn(`  [pois] live failed (${err.message}), reusing previous seed POIs`)
+      pois = prevV2?.main?.pois ?? (legacy?.main?.pois ?? []).map((p) => ({
+        ...p,
+        lat: round5(p.lat),
+        lng: round5(p.lng),
+        points: undefined,
+      }))
+    }
+    await sleep(1000)
   }
-  await sleep(1000)
 
-  // 2. Transport + Noise + Airport + Rail
+  // 2. Transport + Noise + Airport + Rail (includes road:secondary boulevards!)
   let noiseSegments = []
   let landPenaltyAreas = []
   try {
     const transportQuery = `[out:json][timeout:45];(
-      way["highway"~"^(motorway|trunk|primary)$"](${bbox});
+      way["highway"~"^(motorway|trunk|primary|secondary)$"](${bbox});
       way["railway"~"^(rail|light_rail|subway)$"](${bbox});
       way["aeroway"~"^(runway|taxiway|apron|aerodrome)$"](${bbox});
       relation["aeroway"~"^(runway|taxiway|apron|aerodrome)$"](${bbox});
@@ -1295,91 +1315,116 @@ async function main() {
     landPenaltyAreas.push(...parsed.landAreas)
   } catch (err) {
     console.warn(`  [transport] live failed (${err.message})`)
+    if (updateTransportOnly) {
+      throw err
+    }
+    noiseSegments = prevV2?.main?.noiseSegments ?? []
   }
-  await sleep(800)
 
-  // 3. Water masks (Gulf of Maine clipped & simplified from 100,553 -> ~400 vertices!)
-  let waterAreas = []
-  try {
-    const waterQuery = `[out:json][timeout:45];(
-      way["natural"~"^(water|bay|strait)$"](${bbox});
-      relation["natural"~"^(water|bay|strait)$"](${bbox});
-      way["place"~"^(sea|ocean)$"](${bbox});
-      relation["place"~"^(sea|ocean)$"](${bbox});
-      way["waterway"~"^(river|riverbank|dock|canal)$"](${bbox});
-      relation["waterway"~"^(river|riverbank|dock|canal)$"](${bbox});
-      way["landuse"~"^(reservoir|basin)$"](${bbox});
-      way["place"~"^(island|islet)$"](${bbox});
-      relation["place"~"^(island|islet)$"](${bbox});
-    );out geom;`
-    const waterEls = await fetchOverpass(waterQuery, 'water')
-    const parsed = parseLandAndTransport(waterEls, clipBounds)
-    waterAreas = parsed.landAreas
-  } catch (err) {
-    console.warn(`  [water] live failed (${err.message}), clipping legacy water polygons`)
-    waterAreas = (legacy?.main?.landPenaltyAreas ?? []).flatMap((a) =>
-      clipAndSimplifyArea(a, clipBounds, 30, 8000),
+  if (updateTransportOnly) {
+    // Keep verified non-transport land areas (water, islands, industrial, civic, commercial, cemetery)
+    const preservedNonTransport = (prevV2.main.landPenaltyAreas ?? []).filter(
+      (a) => !['road', 'airport', 'rail-yard'].includes(a.kind),
     )
-  }
-  landPenaltyAreas.push(...waterAreas)
-  await sleep(800)
+    landPenaltyAreas.push(...preservedNonTransport)
+  } else {
+    await sleep(800)
 
-  // 4. Landuse masks (industrial, power/wastewater plants, civic, commercial, cemetery, rail-yard, major residential)
-  try {
-    const landQuery = `[out:json][timeout:45];(
-      way["landuse"~"^(railway|industrial|commercial|retail|cemetery|residential|education|institutional)$"](${bbox});
-      relation["landuse"~"^(railway|industrial|commercial|retail|cemetery|residential|education|institutional)$"](${bbox});
-      way["power"="plant"](${bbox});
-      relation["power"="plant"](${bbox});
-      way["man_made"="wastewater_plant"](${bbox});
-      relation["man_made"="wastewater_plant"](${bbox});
-      way["amenity"~"^(university|college|hospital|grave_yard)$"](${bbox});
-      relation["amenity"~"^(university|college|hospital|grave_yard)$"](${bbox});
-    );out geom;`
-    const landEls = await fetchOverpass(landQuery, 'land')
-    const parsed = parseLandAndTransport(landEls, clipBounds)
-    landPenaltyAreas.push(...parsed.landAreas)
-  } catch (err) {
-    console.warn(`  [land] live failed (${err.message})`)
+    // 3. Water masks (Gulf of Maine clipped & simplified from 100,553 -> ~400 vertices!)
+    let waterAreas = []
+    try {
+      const waterQuery = `[out:json][timeout:45];(
+        way["natural"~"^(water|bay|strait)$"](${bbox});
+        relation["natural"~"^(water|bay|strait)$"](${bbox});
+        way["place"~"^(sea|ocean)$"](${bbox});
+        relation["place"~"^(sea|ocean)$"](${bbox});
+        way["waterway"~"^(river|riverbank|dock|canal)$"](${bbox});
+        relation["waterway"~"^(river|riverbank|dock|canal)$"](${bbox});
+        way["landuse"~"^(reservoir|basin)$"](${bbox});
+        way["place"~"^(island|islet)$"](${bbox});
+        relation["place"~"^(island|islet)$"](${bbox});
+      );out geom;`
+      const waterEls = await fetchOverpass(waterQuery, 'water')
+      const parsed = parseLandAndTransport(waterEls, clipBounds)
+      waterAreas = parsed.landAreas
+    } catch (err) {
+      console.warn(`  [water] live failed (${err.message}), reusing previous water polygons`)
+      waterAreas = (prevV2?.main?.landPenaltyAreas ?? legacy?.main?.landPenaltyAreas ?? [])
+        .filter((a) => a.kind === 'water' || a.kind === 'land')
+    }
+    landPenaltyAreas.push(...waterAreas)
+    await sleep(800)
+
+    // 4. Landuse masks (industrial, power/wastewater plants, civic, commercial, cemetery, rail-yard, major residential)
+    try {
+      const landQuery = `[out:json][timeout:45];(
+        way["landuse"~"^(railway|industrial|commercial|retail|cemetery|residential|education|institutional)$"](${bbox});
+        relation["landuse"~"^(railway|industrial|commercial|retail|cemetery|residential|education|institutional)$"](${bbox});
+        way["power"="plant"](${bbox});
+        relation["power"="plant"](${bbox});
+        way["man_made"="wastewater_plant"](${bbox});
+        relation["man_made"="wastewater_plant"](${bbox});
+        way["amenity"~"^(university|college|hospital|grave_yard)$"](${bbox});
+        relation["amenity"~"^(university|college|hospital|grave_yard)$"](${bbox});
+      );out geom;`
+      const landEls = await fetchOverpass(landQuery, 'land')
+      const parsed = parseLandAndTransport(landEls, clipBounds)
+      landPenaltyAreas.push(...parsed.landAreas)
+    } catch (err) {
+      console.warn(`  [land] live failed (${err.message}), reusing previous land polygons`)
+      landPenaltyAreas.push(
+        ...(prevV2?.main?.landPenaltyAreas ?? []).filter(
+          (a) => !['water', 'land', 'road', 'airport', 'rail-yard'].includes(a.kind),
+        ),
+      )
+    }
   }
 
   // 5. MassDOT Traffic
   let trafficSegments = []
-  try {
-    trafficSegments = await fetchMassDotTraffic(BOSTON_BOUNDS, clipBounds)
-  } catch (err) {
-    console.warn(`  [traffic] live failed (${err.message}), simplifying legacy traffic`)
-    trafficSegments = (legacy?.main?.trafficSegments ?? [])
-      .filter((s) => s.aadt >= 5000)
-      .flatMap((s) => {
-        const clipped = clipPolyline(s.points, clipBounds)
-        return clipped
-          .map((c, idx) => ({
-            id: idx > 0 ? `${s.id}-${idx}` : s.id,
-            aadt: s.aadt,
-            points: simplifyPolyline(c, 30, BOSTON_BOUNDS),
-          }))
-          .filter((seg) => seg.points.length >= 2 && polylineLengthMeters(seg.points, BOSTON_BOUNDS) >= 90)
-      })
+  if (updateTransportOnly && (prevV2?.main?.trafficSegments?.length ?? 0) > 0) {
+    trafficSegments = prevV2.main.trafficSegments
+    console.log(`  [traffic] reusing ${trafficSegments.length} verified v2 MassDOT segments`)
+  } else {
+    try {
+      trafficSegments = await fetchMassDotTraffic(BOSTON_BOUNDS, clipBounds)
+    } catch (err) {
+      console.warn(`  [traffic] live failed (${err.message}), reusing previous traffic`)
+      trafficSegments = prevV2?.main?.trafficSegments ?? []
+    }
   }
 
   // 6. Boston PD Crime
   let crimeIncidents = []
-  try {
-    crimeIncidents = await fetchBostonCrime(BOSTON_BOUNDS)
-  } catch (err) {
-    console.warn(`  [crime] live failed (${err.message})`)
+  if (updateTransportOnly && (prevV2?.main?.crimeIncidents?.length ?? 0) > 0) {
+    crimeIncidents = prevV2.main.crimeIncidents
+    console.log(`  [crime] reusing ${crimeIncidents.length} verified v2 full-year crime bins`)
+  } else {
+    try {
+      crimeIncidents = await fetchBostonCrime(BOSTON_BOUNDS)
+    } catch (err) {
+      console.warn(`  [crime] live failed (${err.message}), reusing previous crime`)
+      crimeIncidents = prevV2?.main?.crimeIncidents ?? []
+    }
   }
 
   // 7. OSM Buildings -> compact 75m bit-packed ResidentialSeedGrid
   let residentialSeedGrid = null
   let buildingTotalCount = 0
-  try {
-    const bRes = await fetchResidentialSeedGrid(BOSTON_BOUNDS)
-    residentialSeedGrid = bRes.grid
-    buildingTotalCount = bRes.totalBuildings
-  } catch (err) {
-    console.warn(`  [buildings] live failed (${err.message})`)
+  if (updateTransportOnly && prevV2?.buildings?.residentialSeedGrid) {
+    residentialSeedGrid = prevV2.buildings.residentialSeedGrid
+    buildingTotalCount = prevV2.buildings.buildingTotalCount
+    console.log(`  [buildings] reusing verified 75m grid (${buildingTotalCount} buildings)`)
+  } else {
+    try {
+      const bRes = await fetchResidentialSeedGrid(BOSTON_BOUNDS)
+      residentialSeedGrid = bRes.grid
+      buildingTotalCount = bRes.totalBuildings
+    } catch (err) {
+      console.warn(`  [buildings] live failed (${err.message}), reusing previous buildings`)
+      residentialSeedGrid = prevV2?.buildings?.residentialSeedGrid ?? null
+      buildingTotalCount = prevV2?.buildings?.buildingTotalCount ?? 0
+    }
   }
 
   // Deduplicate landPenaltyAreas by id

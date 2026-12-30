@@ -4,6 +4,7 @@ import { formatCoords, formatHeroBand, formatSnappedNote, getCopy } from '../dom
 import type { AppLanguage, LatLng, LayerMode, PointAnalysis } from '../domain/types'
 
 function scoreTextToken(score: number): string {
+  if (score >= 86) return 'var(--tone-top)'
   if (score >= 70) return 'var(--tone-strong)'
   if (score >= 52) return 'var(--tone-balanced)'
   if (score >= 36) return 'var(--tone-caution)'

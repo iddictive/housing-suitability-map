@@ -57,14 +57,17 @@ function boundsIntersect(a: MapBounds, b: MapBounds): boolean {
 }
 
 /**
- * Separable 3-tap [0.25, 0.5, 0.25] premultiplied-alpha smoothing pass on an upsampled
- * offscreen canvas. Eliminates bilinear diamond facets while keeping zero dark edge fringes.
+ * Separable premultiplied smoothing on the 2x upsampled offscreen canvas:
+ * - Uses full [0.25, 0.5, 0.25] feathering on alpha so organic coverage edges stay silky smooth.
+ * - Uses a tight [0.10, 0.80, 0.10] kernel on premultiplied RGB so narrow boulevard noise corridors
+ *   stay crisp next to quiet blue/emerald residential side streets without re-smearing contrast.
  */
 function smoothPremultipliedImageData(data: Uint8ClampedArray, width: number, height: number): void {
   const pixelCount = width * height
-  const tmp = new Float32Array(pixelCount * 4)
+  const tmpRgb = new Float32Array(pixelCount * 4)
+  const tmpAlpha = new Float32Array(pixelCount)
 
-  // Horizontal pass into premultiplied float buffer
+  // Horizontal pass
   for (let y = 0; y < height; y += 1) {
     const rowOffset = y * width
     for (let x = 0; x < width; x += 1) {
@@ -79,21 +82,24 @@ function smoothPremultipliedImageData(data: Uint8ClampedArray, width: number, he
       const aC = data[iC + 3]
       const aR = data[iR + 3]
 
-      const aSum = 0.25 * aL + 0.5 * aC + 0.25 * aR
-      const out = (rowOffset + x) * 4
+      const outIdx = rowOffset + x
+      const out = outIdx * 4
+      const alphaSmooth = 0.25 * aL + 0.5 * aC + 0.25 * aR
+      tmpAlpha[outIdx] = alphaSmooth
 
-      if (aSum <= 0.001) {
-        tmp[out] = 0
-        tmp[out + 1] = 0
-        tmp[out + 2] = 0
-        tmp[out + 3] = 0
+      const rgbWeight = 0.1 * aL + 0.8 * aC + 0.1 * aR
+      if (rgbWeight <= 0.001) {
+        tmpRgb[out] = 0
+        tmpRgb[out + 1] = 0
+        tmpRgb[out + 2] = 0
+        tmpRgb[out + 3] = 0
         continue
       }
 
-      tmp[out] = 0.25 * data[iL] * aL + 0.5 * data[iC] * aC + 0.25 * data[iR] * aR
-      tmp[out + 1] = 0.25 * data[iL + 1] * aL + 0.5 * data[iC + 1] * aC + 0.25 * data[iR + 1] * aR
-      tmp[out + 2] = 0.25 * data[iL + 2] * aL + 0.5 * data[iC + 2] * aC + 0.25 * data[iR + 2] * aR
-      tmp[out + 3] = aSum
+      tmpRgb[out] = 0.1 * data[iL] * aL + 0.8 * data[iC] * aC + 0.1 * data[iR] * aR
+      tmpRgb[out + 1] = 0.1 * data[iL + 1] * aL + 0.8 * data[iC + 1] * aC + 0.1 * data[iR + 1] * aR
+      tmpRgb[out + 2] = 0.1 * data[iL + 2] * aL + 0.8 * data[iC + 2] * aC + 0.1 * data[iR + 2] * aR
+      tmpRgb[out + 3] = rgbWeight
     }
   }
 
@@ -106,23 +112,33 @@ function smoothPremultipliedImageData(data: Uint8ClampedArray, width: number, he
     const rowB = yB * width
 
     for (let x = 0; x < width; x += 1) {
-      const iT = (rowT + x) * 4
-      const iC = (rowC + x) * 4
-      const iB = (rowB + x) * 4
+      const idxT = rowT + x
+      const idxC = rowC + x
+      const idxB = rowB + x
+      const iT = idxT * 4
+      const iC = idxC * 4
+      const iB = idxB * 4
 
-      const aSum = 0.25 * tmp[iT + 3] + 0.5 * tmp[iC + 3] + 0.25 * tmp[iB + 3]
-      const out = (rowC + x) * 4
+      const aFinal = 0.25 * tmpAlpha[idxT] + 0.5 * tmpAlpha[idxC] + 0.25 * tmpAlpha[idxB]
+      const out = iC
 
-      if (aSum <= 0.25) {
+      if (aFinal <= 0.25) {
         data[out + 3] = 0
         continue
       }
 
-      const invA = 1 / aSum
-      data[out] = Math.round((0.25 * tmp[iT] + 0.5 * tmp[iC] + 0.25 * tmp[iB]) * invA)
-      data[out + 1] = Math.round((0.25 * tmp[iT + 1] + 0.5 * tmp[iC + 1] + 0.25 * tmp[iB + 1]) * invA)
-      data[out + 2] = Math.round((0.25 * tmp[iT + 2] + 0.5 * tmp[iC + 2] + 0.25 * tmp[iB + 2]) * invA)
-      data[out + 3] = Math.min(255, Math.round(aSum))
+      const rgbWeight = 0.1 * tmpRgb[iT + 3] + 0.8 * tmpRgb[iC + 3] + 0.1 * tmpRgb[iB + 3]
+      if (rgbWeight > 0.001) {
+        const invW = 1 / rgbWeight
+        data[out] = Math.round((0.1 * tmpRgb[iT] + 0.8 * tmpRgb[iC] + 0.1 * tmpRgb[iB]) * invW)
+        data[out + 1] = Math.round(
+          (0.1 * tmpRgb[iT + 1] + 0.8 * tmpRgb[iC + 1] + 0.1 * tmpRgb[iB + 1]) * invW,
+        )
+        data[out + 2] = Math.round(
+          (0.1 * tmpRgb[iT + 2] + 0.8 * tmpRgb[iC + 2] + 0.1 * tmpRgb[iB + 2]) * invW,
+        )
+      }
+      data[out + 3] = Math.min(255, Math.round(aFinal))
     }
   }
 }
