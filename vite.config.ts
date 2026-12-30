@@ -5,6 +5,9 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   base: process.env.GITHUB_PAGES === 'true' ? '/housing-suitability-map/' : '/',
   plugins: [react()],
+  worker: {
+    format: 'es',
+  },
   server: {
     proxy: {
       '/api/boston-crime': {

@@ -1,0 +1,751 @@
+import { useEffect, useRef } from 'react'
+import type {
+  Bounds as LeafletBounds,
+  LatLngBounds as LeafletLatLngBounds,
+  ZoomAnimEvent,
+} from 'leaflet'
+import { useMap } from 'react-leaflet'
+import { colorForLayerValue } from '../../domain/colorScale'
+import { METERS_PER_DEGREE_LAT } from '../../domain/config'
+import type {
+  BboxIndexedLine,
+  BboxIndexedPolygon,
+  LayerMode,
+  MapBounds,
+  MixedSuitabilityField,
+  SuitabilityCanvasOverlayProps,
+  ThemeMode,
+} from '../../domain/types'
+
+type ZoomAnimationMap = ReturnType<typeof useMap> & {
+  _latLngBoundsToNewLayerBounds: (
+    bounds: LeafletLatLngBounds,
+    zoom: number,
+    center: ZoomAnimEvent['center'],
+  ) => LeafletBounds
+}
+
+const DEG_TO_RAD = Math.PI / 180
+const MAX_SMOOTH_DIM = 1024
+const AREA_CUTOUT_MIN_ZOOM = 10
+const ROAD_CUTOUT_MIN_ZOOM = 13
+
+function clamp01(value: number): number {
+  return value <= 0 ? 0 : value >= 1 ? 1 : value
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = clamp01((x - edge0) / Math.max(1e-6, edge1 - edge0))
+  return t * t * (3 - 2 * t)
+}
+
+function mercatorY(lat: number): number {
+  const clampedLat = Math.max(-85.05112878, Math.min(85.05112878, lat))
+  return Math.log(Math.tan(Math.PI / 4 + (clampedLat * DEG_TO_RAD) / 2))
+}
+
+function boundsIntersect(a: MapBounds, b: MapBounds): boolean {
+  return a.west <= b.east && a.east >= b.west && a.south <= b.north && a.north >= b.south
+}
+
+/**
+ * Separable 3-tap [0.25, 0.5, 0.25] premultiplied-alpha smoothing pass on an upsampled
+ * offscreen canvas. Eliminates bilinear diamond facets while keeping zero dark edge fringes.
+ */
+function smoothPremultipliedImageData(data: Uint8ClampedArray, width: number, height: number): void {
+  const pixelCount = width * height
+  const tmp = new Float32Array(pixelCount * 4)
+
+  // Horizontal pass into premultiplied float buffer
+  for (let y = 0; y < height; y += 1) {
+    const rowOffset = y * width
+    for (let x = 0; x < width; x += 1) {
+      const xL = x > 0 ? x - 1 : x
+      const xR = x < width - 1 ? x + 1 : x
+
+      const iL = (rowOffset + xL) * 4
+      const iC = (rowOffset + x) * 4
+      const iR = (rowOffset + xR) * 4
+
+      const aL = data[iL + 3]
+      const aC = data[iC + 3]
+      const aR = data[iR + 3]
+
+      const aSum = 0.25 * aL + 0.5 * aC + 0.25 * aR
+      const out = (rowOffset + x) * 4
+
+      if (aSum <= 0.001) {
+        tmp[out] = 0
+        tmp[out + 1] = 0
+        tmp[out + 2] = 0
+        tmp[out + 3] = 0
+        continue
+      }
+
+      tmp[out] = 0.25 * data[iL] * aL + 0.5 * data[iC] * aC + 0.25 * data[iR] * aR
+      tmp[out + 1] = 0.25 * data[iL + 1] * aL + 0.5 * data[iC + 1] * aC + 0.25 * data[iR + 1] * aR
+      tmp[out + 2] = 0.25 * data[iL + 2] * aL + 0.5 * data[iC + 2] * aC + 0.25 * data[iR + 2] * aR
+      tmp[out + 3] = aSum
+    }
+  }
+
+  // Vertical pass back to unpremultiplied Uint8ClampedArray
+  for (let y = 0; y < height; y += 1) {
+    const yT = y > 0 ? y - 1 : y
+    const yB = y < height - 1 ? y + 1 : y
+    const rowT = yT * width
+    const rowC = y * width
+    const rowB = yB * width
+
+    for (let x = 0; x < width; x += 1) {
+      const iT = (rowT + x) * 4
+      const iC = (rowC + x) * 4
+      const iB = (rowB + x) * 4
+
+      const aSum = 0.25 * tmp[iT + 3] + 0.5 * tmp[iC + 3] + 0.25 * tmp[iB + 3]
+      const out = (rowC + x) * 4
+
+      if (aSum <= 0.25) {
+        data[out + 3] = 0
+        continue
+      }
+
+      const invA = 1 / aSum
+      data[out] = Math.round((0.25 * tmp[iT] + 0.5 * tmp[iC] + 0.25 * tmp[iB]) * invA)
+      data[out + 1] = Math.round((0.25 * tmp[iT + 1] + 0.5 * tmp[iC + 1] + 0.25 * tmp[iB + 1]) * invA)
+      data[out + 2] = Math.round((0.25 * tmp[iT + 2] + 0.5 * tmp[iC + 2] + 0.25 * tmp[iB + 2]) * invA)
+      data[out + 3] = Math.min(255, Math.round(aSum))
+    }
+  }
+}
+
+/**
+ * Rasterizes the field into an offscreen 2x smoothed RGBA canvas with continuous
+ * coverageMask alpha and edge-bleeding so boundaries dissolve organically with zero
+ * boxy cliffs or dark bilinear fringes.
+ */
+function rasterizeFieldToOffscreen(
+  field: MixedSuitabilityField,
+  mode: LayerMode,
+  theme: ThemeMode,
+  rawCanvas: HTMLCanvasElement,
+  smoothCanvas: HTMLCanvasElement,
+): boolean {
+  const { cols, rows } = field
+  if (cols <= 0 || rows <= 0) {
+    smoothCanvas.width = 0
+    smoothCanvas.height = 0
+    return false
+  }
+
+  rawCanvas.width = cols
+  rawCanvas.height = rows
+  const rawCtx = rawCanvas.getContext('2d')
+  if (!rawCtx) {
+    return false
+  }
+
+  const sourceValues =
+    mode === 'risk'
+      ? field.riskScores
+      : mode === 'opportunity'
+        ? field.opportunityScores
+        : field.smoothedScores.length === cols * rows
+          ? field.smoothedScores
+          : field.scores
+
+  const {
+    coverageMask,
+    waterMaskByCell,
+    noGoMaskByCell,
+    overlayExclusionMaskByCell,
+    cityBoundaryMaskByCell,
+  } = field
+
+  const image = rawCtx.createImageData(cols, rows)
+  const pixels = image.data
+  const cellCount = cols * rows
+  const hasWaterMask = waterMaskByCell.length === cellCount
+  const hasNoGoMask = noGoMaskByCell.length === cellCount
+  const hasExclusionMask = overlayExclusionMaskByCell.length === cellCount
+  const hasBoundaryMask = cityBoundaryMaskByCell.length === cellCount
+
+  const isMaskedCell = (idx: number): boolean =>
+    (hasWaterMask && waterMaskByCell[idx] === 1) ||
+    (hasNoGoMask && noGoMaskByCell[idx] === 1) ||
+    (hasExclusionMask && overlayExclusionMaskByCell[idx] === 1) ||
+    (hasBoundaryMask && cityBoundaryMaskByCell[idx] === 0)
+
+  const lowAlphaFloor =
+    mode === 'suitability'
+      ? 1
+      : mode === 'risk'
+        ? theme === 'dark'
+          ? 0.34
+          : 0.56
+        : theme === 'dark'
+          ? 0.34
+          : 0.54
+
+  for (let row = 0; row < rows; row += 1) {
+    const rowStart = row * cols
+    for (let col = 0; col < cols; col += 1) {
+      const idx = rowStart + col
+      const coverage = clamp01(coverageMask[idx] ?? 0)
+      const px = idx * 4
+
+      if (coverage <= 0.002) {
+        pixels[px + 3] = 0
+        continue
+      }
+
+      let val = clamp01(sourceValues[idx] ?? 0)
+
+      // Feathered halo cells outside solid residential area borrow neighbor neighborhood score
+      // so edges dissolve smoothly in the neighborhood's true color rather than bleeding red/zero.
+      if (isMaskedCell(idx)) {
+        let weightedVal = 0
+        let totalWeight = 0
+        const rMin = row > 0 ? row - 1 : row
+        const rMax = row < rows - 1 ? row + 1 : row
+        const cMin = col > 0 ? col - 1 : col
+        const cMax = col < cols - 1 ? col + 1 : col
+
+        for (let nr = rMin; nr <= rMax; nr += 1) {
+          const nRowStart = nr * cols
+          for (let nc = cMin; nc <= cMax; nc += 1) {
+            const nIdx = nRowStart + nc
+            if (isMaskedCell(nIdx)) {
+              continue
+            }
+            const nCov = coverageMask[nIdx] ?? 0
+            if (nCov > 0.12) {
+              weightedVal += clamp01(sourceValues[nIdx] ?? 0) * nCov
+              totalWeight += nCov
+            }
+          }
+        }
+
+        if (totalWeight > 0) {
+          val = weightedVal / totalWeight
+        }
+      }
+
+      const [r, g, b] = colorForLayerValue(mode, val)
+      const modeAlphaScale =
+        mode === 'suitability'
+          ? 1
+          : lowAlphaFloor + (1 - lowAlphaFloor) * smoothstep(0.03, 0.36, val)
+
+      pixels[px] = r
+      pixels[px + 1] = g
+      pixels[px + 2] = b
+      pixels[px + 3] = Math.min(255, Math.round(coverage * modeAlphaScale * 255))
+    }
+  }
+
+  // Dilate RGB into immediately adjacent transparent pixels (keeping alpha = 0)
+  // so bilinear GPU texture sampling never blends black (0,0,0) into transparent borders.
+  for (let row = 0; row < rows; row += 1) {
+    const rowStart = row * cols
+    for (let col = 0; col < cols; col += 1) {
+      const idx = rowStart + col
+      const px = idx * 4
+      if (pixels[px + 3] > 0) {
+        continue
+      }
+
+      let rSum = 0
+      let gSum = 0
+      let bSum = 0
+      let count = 0
+
+      if (col > 0 && pixels[px - 1] > 0) {
+        rSum += pixels[px - 4]
+        gSum += pixels[px - 3]
+        bSum += pixels[px - 2]
+        count += 1
+      }
+      if (col < cols - 1 && pixels[px + 7] > 0) {
+        rSum += pixels[px + 4]
+        gSum += pixels[px + 5]
+        bSum += pixels[px + 6]
+        count += 1
+      }
+      if (row > 0) {
+        const up = px - cols * 4
+        if (pixels[up + 3] > 0) {
+          rSum += pixels[up]
+          gSum += pixels[up + 1]
+          bSum += pixels[up + 2]
+          count += 1
+        }
+      }
+      if (row < rows - 1) {
+        const dn = px + cols * 4
+        if (pixels[dn + 3] > 0) {
+          rSum += pixels[dn]
+          gSum += pixels[dn + 1]
+          bSum += pixels[dn + 2]
+          count += 1
+        }
+      }
+
+      if (count > 0) {
+        pixels[px] = Math.round(rSum / count)
+        pixels[px + 1] = Math.round(gSum / count)
+        pixels[px + 2] = Math.round(bSum / count)
+      }
+    }
+  }
+
+  rawCtx.putImageData(image, 0, 0)
+
+  const scale = cols * 2 <= MAX_SMOOTH_DIM && rows * 2 <= MAX_SMOOTH_DIM ? 2 : 1
+  const targetW = cols * scale
+  const targetH = rows * scale
+  smoothCanvas.width = targetW
+  smoothCanvas.height = targetH
+
+  const smoothCtx = smoothCanvas.getContext('2d')
+  if (!smoothCtx) {
+    return false
+  }
+
+  smoothCtx.clearRect(0, 0, targetW, targetH)
+  smoothCtx.imageSmoothingEnabled = true
+  smoothCtx.imageSmoothingQuality = 'high'
+  smoothCtx.drawImage(rawCanvas, 0, 0, targetW, targetH)
+
+  if (scale === 2) {
+    const upsampled = smoothCtx.getImageData(0, 0, targetW, targetH)
+    smoothPremultipliedImageData(upsampled.data, targetW, targetH)
+    smoothCtx.putImageData(upsampled, 0, 0)
+  }
+
+  return true
+}
+
+type ViewportProjection = {
+  scaleX: number
+  approxPxPerDegLat: number
+  pxPerMeter: number
+  viewBounds: MapBounds
+  minFeaturePx: number
+  toX: (lng: number) => number
+  toY: (lat: number) => number
+}
+
+function traceRing(
+  context: CanvasRenderingContext2D,
+  ring: ReadonlyArray<{ lat: number; lng: number }>,
+  toX: (lng: number) => number,
+  toY: (lat: number) => number,
+): void {
+  for (let i = 0; i < ring.length; i += 1) {
+    const pt = ring[i]
+    const x = toX(pt.lng)
+    const y = toY(pt.lat)
+    if (i === 0) {
+      context.moveTo(x, y)
+    } else {
+      context.lineTo(x, y)
+    }
+  }
+  context.closePath()
+}
+
+function traceBboxPolygon(
+  context: CanvasRenderingContext2D,
+  area: BboxIndexedPolygon,
+  toX: (lng: number) => number,
+  toY: (lat: number) => number,
+): void {
+  if (area.points.length < 3) {
+    return
+  }
+
+  context.beginPath()
+  traceRing(context, area.points, toX, toY)
+
+  const holes = area.holes
+  if (holes && holes.length > 0) {
+    for (let h = 0; h < holes.length; h += 1) {
+      if (holes[h].length >= 3) {
+        traceRing(context, holes[h], toX, toY)
+      }
+    }
+  }
+
+  context.fill('evenodd')
+}
+
+function erasePolygonList(
+  context: CanvasRenderingContext2D,
+  areas: readonly BboxIndexedPolygon[],
+  proj: ViewportProjection,
+): void {
+  for (let i = 0; i < areas.length; i += 1) {
+    const area = areas[i]
+    if (!boundsIntersect(area.bbox, proj.viewBounds)) {
+      continue
+    }
+    const wPx = (area.bbox.east - area.bbox.west) * proj.scaleX
+    const hPx = (area.bbox.north - area.bbox.south) * proj.approxPxPerDegLat
+    if (wPx < proj.minFeaturePx && hPx < proj.minFeaturePx) {
+      continue
+    }
+    traceBboxPolygon(context, area, proj.toX, proj.toY)
+  }
+}
+
+function eraseExclusionLines(
+  context: CanvasRenderingContext2D,
+  lines: readonly BboxIndexedLine[],
+  kind: BboxIndexedLine['kind'],
+  proj: ViewportProjection,
+): void {
+  if (lines.length === 0) {
+    return
+  }
+
+  context.save()
+  context.globalCompositeOperation = 'destination-out'
+  context.strokeStyle = '#000000'
+  context.lineCap = 'round'
+  context.lineJoin = 'round'
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    if (line.kind !== kind || line.points.length < 2) {
+      continue
+    }
+    if (!boundsIntersect(line.bbox, proj.viewBounds)) {
+      continue
+    }
+
+    const strokeWidth = Math.max(1.2, line.bufferMeters * 2 * proj.pxPerMeter)
+    if (strokeWidth < 0.8) {
+      continue
+    }
+
+    context.lineWidth = strokeWidth
+    context.beginPath()
+    for (let p = 0; p < line.points.length; p += 1) {
+      const pt = line.points[p]
+      const x = proj.toX(pt.lng)
+      const y = proj.toY(pt.lat)
+      if (p === 0) {
+        context.moveTo(x, y)
+      } else {
+        context.lineTo(x, y)
+      }
+    }
+    context.stroke()
+  }
+
+  context.restore()
+}
+
+function drawVectorCutouts(
+  context: CanvasRenderingContext2D,
+  field: MixedSuitabilityField,
+  canvasBounds: LeafletLatLngBounds,
+  drawX: number,
+  drawY: number,
+  drawWidth: number,
+  drawHeight: number,
+  zoom: number,
+  isInteracting: boolean,
+): void {
+  if (zoom < AREA_CUTOUT_MIN_ZOOM) {
+    return
+  }
+
+  // Exact zero-allocation Web Mercator projection anchored to field bounds
+  const lngSpan = field.east - field.west
+  const mercNorth = mercatorY(field.north)
+  const mercSouth = mercatorY(field.south)
+  const mercSpan = mercNorth - mercSouth
+  if (lngSpan <= 0 || mercSpan <= 0) {
+    return
+  }
+
+  const scaleX = drawWidth / lngSpan
+  const scaleY = drawHeight / mercSpan
+  const padLat = (canvasBounds.getNorth() - canvasBounds.getSouth()) * 0.04
+  const padLng = (canvasBounds.getEast() - canvasBounds.getWest()) * 0.04
+  const latSpanDeg = field.north - field.south
+  const approxPxPerDegLat = latSpanDeg > 0 ? drawHeight / latSpanDeg : 0
+
+  const proj: ViewportProjection = {
+    scaleX,
+    approxPxPerDegLat,
+    pxPerMeter: approxPxPerDegLat / METERS_PER_DEGREE_LAT,
+    minFeaturePx: isInteracting ? 2.4 : 1.1,
+    viewBounds: {
+      south: canvasBounds.getSouth() - padLat,
+      west: canvasBounds.getWest() - padLng,
+      north: canvasBounds.getNorth() + padLat,
+      east: canvasBounds.getEast() + padLng,
+    },
+    toX: (lng: number) => drawX + (lng - field.west) * scaleX,
+    toY: (lat: number) => drawY + (mercNorth - mercatorY(lat)) * scaleY,
+  }
+
+  // 1. Vector water, park/open-space & non-residential no-go polygon cutouts
+  //    (fast bbox-culled, no 2,500 cliff; cleanly reveals basemap runways/industrial zones
+  //    without floating unmasked shards outside the feathered coverageMask)
+  if (field.overlayExclusionAreas.length > 0 || field.noGoOverlayAreas.length > 0) {
+    context.save()
+    context.globalCompositeOperation = 'destination-out'
+    context.fillStyle = '#000000'
+    erasePolygonList(context, field.overlayExclusionAreas, proj)
+    erasePolygonList(context, field.noGoOverlayAreas, proj)
+    context.restore()
+  }
+
+  // 2. Vector water line cutouts
+  eraseExclusionLines(context, field.overlayExclusionLines, 'water', proj)
+
+  // 3. Vector road surface cutouts when zoomed into street detail
+  if (!isInteracting && zoom >= ROAD_CUTOUT_MIN_ZOOM) {
+    eraseExclusionLines(context, field.overlayExclusionLines, 'road', proj)
+  }
+}
+
+export function SuitabilityCanvasOverlay({
+  field,
+  mode,
+  opacity,
+  visible,
+  theme,
+}: SuitabilityCanvasOverlayProps) {
+  const map = useMap()
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const rawOffscreenRef = useRef<HTMLCanvasElement | null>(null)
+  const smoothOffscreenRef = useRef<HTMLCanvasElement | null>(null)
+  const hasOffscreenRef = useRef(false)
+
+  const fieldRef = useRef<MixedSuitabilityField | null>(field)
+  const visibleRef = useRef<boolean>(visible)
+  const drawSchedulerRef = useRef<(() => void) | null>(null)
+
+  // Mount persistent canvas and Leaflet event listeners ONCE per map instance
+  useEffect(() => {
+    const canvas = document.createElement('canvas')
+    const context = canvas.getContext('2d')
+    const pane = map.getPanes().overlayPane
+
+    if (!context || !pane) {
+      return undefined
+    }
+
+    canvas.className = 'suitability-canvas leaflet-zoom-animated'
+    canvas.style.position = 'absolute'
+    canvas.style.top = '0'
+    canvas.style.left = '0'
+    canvas.style.pointerEvents = 'none'
+    canvas.style.transformOrigin = '0 0'
+    canvas.style.willChange = 'transform'
+    pane.append(canvas)
+
+    canvasRef.current = canvas
+    rawOffscreenRef.current = document.createElement('canvas')
+    smoothOffscreenRef.current = document.createElement('canvas')
+
+    let frameId = 0
+    let canvasWidth = 0
+    let canvasHeight = 0
+    let isInteracting = false
+    let isZooming = false
+    let canvasBounds = map.getBounds()
+
+    const draw = () => {
+      if (isZooming || !visibleRef.current) {
+        return
+      }
+
+      const size = map.getSize()
+      if (size.x <= 0 || size.y <= 0) {
+        return
+      }
+
+      const deviceScale = Math.min(window.devicePixelRatio || 1, 2)
+      const nextCanvasWidth = Math.round(size.x * deviceScale)
+      const nextCanvasHeight = Math.round(size.y * deviceScale)
+
+      if (canvasWidth !== nextCanvasWidth || canvasHeight !== nextCanvasHeight) {
+        canvasWidth = nextCanvasWidth
+        canvasHeight = nextCanvasHeight
+        canvas.width = canvasWidth
+        canvas.height = canvasHeight
+        canvas.style.width = `${size.x}px`
+        canvas.style.height = `${size.y}px`
+      }
+
+      const topLeft = map.containerPointToLayerPoint([0, 0])
+      canvasBounds = map.getBounds()
+      canvas.style.transform = `translate3d(${topLeft.x}px, ${topLeft.y}px, 0)`
+
+      context.setTransform(deviceScale, 0, 0, deviceScale, 0, 0)
+      context.clearRect(0, 0, size.x, size.y)
+
+      const activeField = fieldRef.current
+      const smoothOffscreen = smoothOffscreenRef.current
+      if (!activeField || !hasOffscreenRef.current || !smoothOffscreen || smoothOffscreen.width === 0) {
+        return
+      }
+
+      const nw = map.latLngToContainerPoint([activeField.north, activeField.west])
+      const se = map.latLngToContainerPoint([activeField.south, activeField.east])
+      const drawX = nw.x
+      const drawY = nw.y
+      const drawWidth = se.x - nw.x
+      const drawHeight = se.y - nw.y
+
+      if (drawWidth <= 0 || drawHeight <= 0) {
+        return
+      }
+
+      // Skip drawing entirely if field is completely off-screen
+      if (drawX + drawWidth < 0 || drawY + drawHeight < 0 || drawX > size.x || drawY > size.y) {
+        return
+      }
+
+      context.globalCompositeOperation = 'source-over'
+      context.imageSmoothingEnabled = true
+      context.imageSmoothingQuality = isInteracting ? 'low' : 'high'
+      context.drawImage(smoothOffscreen, drawX, drawY, drawWidth, drawHeight)
+
+      drawVectorCutouts(
+        context,
+        activeField,
+        canvasBounds,
+        drawX,
+        drawY,
+        drawWidth,
+        drawHeight,
+        map.getZoom(),
+        isInteracting,
+      )
+    }
+
+    const scheduleDraw = () => {
+      if (frameId) {
+        return
+      }
+      frameId = window.requestAnimationFrame(() => {
+        frameId = 0
+        draw()
+      })
+    }
+
+    drawSchedulerRef.current = scheduleDraw
+
+    const handleMoveStart = () => {
+      isInteracting = true
+    }
+
+    const handleZoomStart = () => {
+      isInteracting = true
+      isZooming = true
+    }
+
+    const handleZoomAnimation = (event: ZoomAnimEvent) => {
+      const animatedMap = map as ZoomAnimationMap
+      if (typeof animatedMap._latLngBoundsToNewLayerBounds !== 'function') {
+        return
+      }
+      const scale = map.getZoomScale(event.zoom)
+      const nextBounds = animatedMap._latLngBoundsToNewLayerBounds(
+        canvasBounds,
+        event.zoom,
+        event.center,
+      )
+      const offset = nextBounds.min
+      if (!offset) {
+        return
+      }
+      canvas.style.transform = `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`
+    }
+
+    const handleInteractionEnd = () => {
+      isZooming = false
+      isInteracting = false
+      scheduleDraw()
+    }
+
+    map.on('movestart', handleMoveStart)
+    map.on('zoomstart', handleZoomStart)
+    map.on('zoomanim', handleZoomAnimation)
+    map.on('move resize viewreset', scheduleDraw)
+    map.on('moveend zoomend', handleInteractionEnd)
+
+    // Initial draw if offscreen raster was already prepared
+    scheduleDraw()
+
+    return () => {
+      if (frameId) {
+        window.cancelAnimationFrame(frameId)
+      }
+      drawSchedulerRef.current = null
+      map.off('movestart', handleMoveStart)
+      map.off('zoomstart', handleZoomStart)
+      map.off('zoomanim', handleZoomAnimation)
+      map.off('move resize viewreset', scheduleDraw)
+      map.off('moveend zoomend', handleInteractionEnd)
+      canvas.remove()
+      canvasRef.current = null
+      rawOffscreenRef.current = null
+      smoothOffscreenRef.current = null
+      hasOffscreenRef.current = false
+    }
+  }, [map])
+
+  // Rebuild offscreen raster ONLY when field, mode, or theme changes (never on opacity drag!)
+  useEffect(() => {
+    fieldRef.current = field
+
+    const rawOffscreen = rawOffscreenRef.current
+    const smoothOffscreen = smoothOffscreenRef.current
+
+    if (!field || !rawOffscreen || !smoothOffscreen) {
+      hasOffscreenRef.current = false
+      drawSchedulerRef.current?.()
+      return
+    }
+
+    hasOffscreenRef.current = rasterizeFieldToOffscreen(
+      field,
+      mode,
+      theme,
+      rawOffscreen,
+      smoothOffscreen,
+    )
+    drawSchedulerRef.current?.()
+  }, [field, mode, theme])
+
+  // 0ms compositor-only opacity update (never re-rasterizes or recreates canvas)
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) {
+      return
+    }
+    const clampedOpacity = clamp01(Number.isFinite(opacity) ? opacity : 0)
+    canvas.style.opacity = visible ? String(clampedOpacity) : '0'
+    canvas.style.visibility = visible && clampedOpacity > 0 ? 'visible' : 'hidden'
+  }, [opacity, visible])
+
+  // Trigger a single draw when visibility turns back on (in case map moved while hidden)
+  useEffect(() => {
+    const wasVisible = visibleRef.current
+    visibleRef.current = visible
+    if (visible && !wasVisible) {
+      drawSchedulerRef.current?.()
+    }
+  }, [visible])
+
+  return null
+}

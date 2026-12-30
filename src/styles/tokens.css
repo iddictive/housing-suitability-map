@@ -1,0 +1,154 @@
+/* Soft Layered Material design tokens — Dual polarity
+ * Light default: Daylight Porcelain (pairs with CARTO Positron)
+ * Dark mode: Darkroom Carbon (pure achromatic R === G === B, pairs with CARTO Dark Matter)
+ */
+
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Surface elevation layers */
+  --surface-l0: #f4f3ef;
+  --surface-l1: #f7f6f2;
+  --surface-l2: rgba(255, 255, 255, 0.94);
+  --surface-l2-solid: #ffffff;
+  --surface-l-1: #efeee9;
+  --surface-l-1-hover: #e6e4de;
+  --surface-l3: #ffffff;
+  --surface-l3-hover: #f2f1ec;
+
+  /* Ink hierarchy */
+  --ink-primary: #161616;
+  --ink-secondary: #5c5c5c;
+  --ink-muted: #858585;
+  --ink-inverse: #ffffff;
+
+  /* Achromatic controls (UI chrome stays strictly neutral; color is reserved for data) */
+  --control-active-bg: #161616;
+  --control-active-ink: #ffffff;
+  --control-tonal-bg: #ffffff;
+  --control-tonal-hover: rgba(22, 22, 22, 0.055);
+  --control-tonal-active: rgba(22, 22, 22, 0.09);
+  --focus-inset: rgba(22, 22, 22, 0.16);
+
+  /* Sliders, tracks, switches, skeleton */
+  --track-bg: #e2e0da;
+  --track-fill: #3a3a3a;
+  --thumb-bg: #161616;
+  --switch-off-bg: #d5d3cc;
+  --switch-on-bg: #161616;
+  --switch-knob: #ffffff;
+  --grabber-bg: rgba(22, 22, 22, 0.22);
+  --skeleton-base: #eae8e2;
+  --skeleton-sheen: #f4f3ee;
+
+  /* Tight contact shadows (no wide diffuse blurs that band) */
+  --shadow-float: 0 2px 10px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-panel: 0 4px 18px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05);
+  --shadow-tab: 0 1px 3px rgba(0, 0, 0, 0.09), 0 0.5px 1px rgba(0, 0, 0, 0.05);
+  --shadow-sheet: 0 -4px 20px rgba(0, 0, 0, 0.1), 0 -1px 3px rgba(0, 0, 0, 0.05);
+
+  /* Semantic tones (used strictly for scores, verdicts, and genuine errors; >= 4.8:1 on L2/L-1) */
+  --tone-strong: #137c5b;
+  --tone-strong-bg: rgba(19, 124, 91, 0.1);
+  --tone-balanced: #8a6212;
+  --tone-balanced-bg: rgba(198, 146, 36, 0.12);
+  --tone-caution: #b8531b;
+  --tone-caution-bg: rgba(209, 98, 43, 0.12);
+  --tone-unsuitable: #a8332a;
+  --tone-unsuitable-bg: rgba(168, 51, 42, 0.11);
+  --tone-growth-high: #0f766e;
+  --tone-growth-mid: #115e59;
+  --tone-growth-low: #4b5563;
+
+  /* Typography */
+  --font-sans:
+    'Inter', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+
+  /* Concentric radii */
+  --radius-panel: 18px;
+  --radius-sheet: 20px;
+  --radius-well: 11px;
+  --radius-btn: 10px;
+  --radius-pill: 999px;
+
+  /* Geometry & dynamic inset owners */
+  --edge-inset: 12px;
+  --drawer-width: 312px;
+  --inspector-width: 328px;
+  --sheet-peek-offset: 0px;
+  --keyboard-inset: 0px;
+
+  /* Explicit paint/transform motion timing */
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur-base: 220ms;
+  --dur-reveal: 250ms;
+
+  /* Layer stack (top command bar strictly above side panels so search dropdown never occludes) */
+  --z-map: 1;
+  --z-map-controls: 470;
+  --z-chrome: 520;
+  --z-sheet: 540;
+  --z-topbar: 560;
+  --z-dropdown: 580;
+  --z-toast: 620;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Pure achromatic Darkroom Carbon (R === G === B, zero blue-slate tint) */
+  --surface-l0: #101010;
+  --surface-l1: #151515;
+  --surface-l2: rgba(24, 24, 24, 0.94);
+  --surface-l2-solid: #181818;
+  --surface-l-1: #121212;
+  --surface-l-1-hover: #1d1d1d;
+  --surface-l3: #222222;
+  --surface-l3-hover: #2c2c2c;
+
+  /* Ink hierarchy (4-step darkroom luminance) */
+  --ink-primary: #f2f2f2;
+  --ink-secondary: #a3a3a3;
+  --ink-muted: #737373;
+  --ink-inverse: #121212;
+
+  /* Achromatic controls */
+  --control-active-bg: #f2f2f2;
+  --control-active-ink: #121212;
+  --control-tonal-bg: #292929;
+  --control-tonal-hover: rgba(255, 255, 255, 0.065);
+  --control-tonal-active: rgba(255, 255, 255, 0.11);
+  --focus-inset: rgba(255, 255, 255, 0.18);
+
+  /* Sliders, tracks, switches, skeleton */
+  --track-bg: #2b2b2b;
+  --track-fill: #c8c8c8;
+  --thumb-bg: #f2f2f2;
+  --switch-off-bg: #363636;
+  --switch-on-bg: #ededed;
+  --switch-knob: #141414;
+  --grabber-bg: rgba(255, 255, 255, 0.24);
+  --skeleton-base: #1e1e1e;
+  --skeleton-sheen: #282828;
+
+  /* Tight single-layer darkroom contact shadows (zero wide-blur banding in Safari) */
+  --shadow-float: 0 2px 10px rgba(0, 0, 0, 0.46);
+  --shadow-panel: 0 4px 16px rgba(0, 0, 0, 0.52);
+  --shadow-tab: 0 1px 3px rgba(0, 0, 0, 0.48);
+  --shadow-sheet: 0 -4px 16px rgba(0, 0, 0, 0.54);
+
+  /* Darkroom semantic tones (APCA contrast calibrated) */
+  --tone-strong: #4cc98f;
+  --tone-strong-bg: rgba(76, 201, 143, 0.15);
+  --tone-balanced: #eab84d;
+  --tone-balanced-bg: rgba(234, 184, 77, 0.15);
+  --tone-caution: #f0904b;
+  --tone-caution-bg: rgba(240, 144, 75, 0.16);
+  --tone-unsuitable: #ef6f65;
+  --tone-unsuitable-bg: rgba(239, 111, 101, 0.16);
+  --tone-growth-high: #2dd4bf;
+  --tone-growth-mid: #5eead4;
+  --tone-growth-low: #a3a3a3;
+}

@@ -5,14 +5,22 @@ import type {
   LatLng,
   LoadStage,
   LoadStageId,
+  MapBounds,
   Poi,
+  PolygonArea,
   RegionOption,
+  ScoreBandId,
 } from './types'
 
-export const BOSTON_BOUNDS = {
+/**
+ * Greater Boston bounding box expanded north to 42.4185 so Boston, Cambridge,
+ * Somerville, Brookline, Chelsea, and Winthrop all fall strictly inside the
+ * seeded metro bundle for instant zero-network cache hits.
+ */
+export const BOSTON_BOUNDS: MapBounds = {
   south: 42.2279,
   west: -71.1912,
-  north: 42.3976,
+  north: 42.4185,
   east: -70.9234,
 }
 
@@ -21,13 +29,171 @@ export const BOSTON_CENTER: LatLng = {
   lng: -71.0605,
 }
 
+/** Simplified municipal polygons (Nominatim/OSM) for organic Greater Boston clipping. */
+const BOSTON_CITY_RING: LatLng[] = [
+  { lat: 42.2829, lng: -71.1912 },
+  { lat: 42.2759, lng: -71.183 },
+  { lat: 42.2758, lng: -71.1748 },
+  { lat: 42.2672, lng: -71.1743 },
+  { lat: 42.2551, lng: -71.1586 },
+  { lat: 42.2558, lng: -71.1466 },
+  { lat: 42.236, lng: -71.1427 },
+  { lat: 42.2279, lng: -71.1307 },
+  { lat: 42.2344, lng: -71.1226 },
+  { lat: 42.2392, lng: -71.1264 },
+  { lat: 42.248, lng: -71.1093 },
+  { lat: 42.2608, lng: -71.1115 },
+  { lat: 42.2598, lng: -71.1028 },
+  { lat: 42.2698, lng: -71.0891 },
+  { lat: 42.2715, lng: -71.0675 },
+  { lat: 42.2672, lng: -71.0618 },
+  { lat: 42.2718, lng: -71.0537 },
+  { lat: 42.2769, lng: -71.0544 },
+  { lat: 42.278, lng: -71.0416 },
+  { lat: 42.2894, lng: -71.0353 },
+  { lat: 42.3053, lng: -71.0417 },
+  { lat: 42.3089, lng: -71.0285 },
+  { lat: 42.3053, lng: -71.0099 },
+  { lat: 42.3138, lng: -70.9888 },
+  { lat: 42.3001, lng: -70.9756 },
+  { lat: 42.3012, lng: -70.9491 },
+  { lat: 42.311, lng: -70.9375 },
+  { lat: 42.3351, lng: -70.9234 },
+  { lat: 42.3664, lng: -70.9487 },
+  { lat: 42.3543, lng: -70.9739 },
+  { lat: 42.3635, lng: -70.9867 },
+  { lat: 42.365, lng: -71.0104 },
+  { lat: 42.3761, lng: -71.0061 },
+  { lat: 42.3871, lng: -70.9859 },
+  { lat: 42.3926, lng: -70.9873 },
+  { lat: 42.3967, lng: -71.0155 },
+  { lat: 42.3842, lng: -71.0267 },
+  { lat: 42.3841, lng: -71.0446 },
+  { lat: 42.3867, lng: -71.0666 },
+  { lat: 42.389, lng: -71.0709 },
+  { lat: 42.3953, lng: -71.0674 },
+  { lat: 42.3823, lng: -71.081 },
+  { lat: 42.3689, lng: -71.064 },
+  { lat: 42.369, lng: -71.0695 },
+  { lat: 42.3587, lng: -71.078 },
+  { lat: 42.3531, lng: -71.1132 },
+  { lat: 42.3681, lng: -71.1177 },
+  { lat: 42.374, lng: -71.1301 },
+  { lat: 42.3612, lng: -71.1481 },
+  { lat: 42.3601, lng: -71.1675 },
+  { lat: 42.3503, lng: -71.1748 },
+  { lat: 42.3401, lng: -71.1667 },
+  { lat: 42.3334, lng: -71.1675 },
+  { lat: 42.3304, lng: -71.157 },
+  { lat: 42.3515, lng: -71.1241 },
+  { lat: 42.3498, lng: -71.1065 },
+  { lat: 42.3438, lng: -71.1055 },
+  { lat: 42.3239, lng: -71.1166 },
+  { lat: 42.3227, lng: -71.1237 },
+  { lat: 42.2973, lng: -71.1469 },
+  { lat: 42.2946, lng: -71.1521 },
+  { lat: 42.3038, lng: -71.1647 },
+]
+
+const CAMBRIDGE_CITY_RING: LatLng[] = [
+  { lat: 42.3865, lng: -71.1604 },
+  { lat: 42.3812, lng: -71.1552 },
+  { lat: 42.3751, lng: -71.1544 },
+  { lat: 42.3736, lng: -71.14 },
+  { lat: 42.3651, lng: -71.1437 },
+  { lat: 42.3685, lng: -71.1329 },
+  { lat: 42.3739, lng: -71.1308 },
+  { lat: 42.3684, lng: -71.1179 },
+  { lat: 42.3559, lng: -71.1171 },
+  { lat: 42.3529, lng: -71.1125 },
+  { lat: 42.3544, lng: -71.091 },
+  { lat: 42.3591, lng: -71.0773 },
+  { lat: 42.369, lng: -71.0695 },
+  { lat: 42.3689, lng: -71.064 },
+  { lat: 42.374, lng: -71.076 },
+  { lat: 42.3743, lng: -71.1031 },
+  { lat: 42.4043, lng: -71.1346 },
+  { lat: 42.3974, lng: -71.1436 },
+  { lat: 42.401, lng: -71.1521 },
+  { lat: 42.3945, lng: -71.1585 },
+  { lat: 42.3901, lng: -71.1571 },
+]
+
+const SOMERVILLE_CITY_RING: LatLng[] = [
+  { lat: 42.4043, lng: -71.1346 },
+  { lat: 42.3743, lng: -71.1031 },
+  { lat: 42.3732, lng: -71.0727 },
+  { lat: 42.3802, lng: -71.0757 },
+  { lat: 42.381, lng: -71.0807 },
+  { lat: 42.3919, lng: -71.0733 },
+  { lat: 42.3997, lng: -71.0792 },
+  { lat: 42.4005, lng: -71.0967 },
+  { lat: 42.3962, lng: -71.1004 },
+  { lat: 42.4002, lng: -71.1124 },
+  { lat: 42.4051, lng: -71.1155 },
+  { lat: 42.4107, lng: -71.128 },
+  { lat: 42.4133, lng: -71.1299 },
+  { lat: 42.4181, lng: -71.1266 },
+  { lat: 42.4168, lng: -71.1316 },
+]
+
+const BROOKLINE_CITY_RING: LatLng[] = [
+  { lat: 42.3143, lng: -71.1789 },
+  { lat: 42.2946, lng: -71.1521 },
+  { lat: 42.3021, lng: -71.1402 },
+  { lat: 42.3227, lng: -71.1237 },
+  { lat: 42.3239, lng: -71.1166 },
+  { lat: 42.3404, lng: -71.1106 },
+  { lat: 42.3438, lng: -71.1055 },
+  { lat: 42.3498, lng: -71.1065 },
+  { lat: 42.3498, lng: -71.1286 },
+]
+
+const CHELSEA_CITY_RING: LatLng[] = [
+  { lat: 42.387, lng: -71.0551 },
+  { lat: 42.3842, lng: -71.0267 },
+  { lat: 42.3888, lng: -71.0191 },
+  { lat: 42.3982, lng: -71.0147 },
+  { lat: 42.401, lng: -71.0087 },
+  { lat: 42.4059, lng: -71.0262 },
+  { lat: 42.4142, lng: -71.0332 },
+  { lat: 42.402, lng: -71.0406 },
+  { lat: 42.3967, lng: -71.0528 },
+  { lat: 42.3927, lng: -71.0497 },
+]
+
+const WINTHROP_CITY_RING: LatLng[] = [
+  { lat: 42.365, lng: -71.0104 },
+  { lat: 42.3635, lng: -70.9867 },
+  { lat: 42.3543, lng: -70.9739 },
+  { lat: 42.3664, lng: -70.9487 },
+  { lat: 42.3869, lng: -70.9245 },
+  { lat: 42.4077, lng: -70.9592 },
+  { lat: 42.3869, lng: -70.9861 },
+  { lat: 42.3851, lng: -70.9938 },
+  { lat: 42.3793, lng: -70.9953 },
+  { lat: 42.3761, lng: -71.0061 },
+]
+
+export const BOSTON_METRO_BOUNDARY_AREAS: PolygonArea[] = [
+  { points: BOSTON_CITY_RING },
+  { points: CAMBRIDGE_CITY_RING },
+  { points: SOMERVILLE_CITY_RING },
+  { points: BROOKLINE_CITY_RING },
+  { points: CHELSEA_CITY_RING },
+  { points: WINTHROP_CITY_RING },
+]
+
 export const DEFAULT_CELL_SIZE_METERS = 100
-export const RESOLUTION_OPTIONS = [50, 100, 150, 200, 300] as const
+export const RESOLUTION_OPTIONS = [50, 100, 150, 200] as const
+export const DEFAULT_OVERLAY_OPACITY = 0.52
 export const CRIME_RADIUS_METERS = 220
 export const REGISTRY_RISK_RADIUS_METERS = 350
-export const API_CACHE_VERSION = 'housing-score-v24'
-export const API_CACHE_TTL_MS = 1000 * 60 * 60 * 12
-export const ZONE_SNAPSHOT_TTL_MS = 1000 * 60 * 10
+export const API_CACHE_VERSION = 'housing-score-v25'
+export const API_CACHE_TTL_MS = 1000 * 60 * 60 * 24
+export const API_CACHE_STALE_TTL_MS = 1000 * 60 * 60 * 24 * 7
+export const ZONE_SNAPSHOT_TTL_MS = 1000 * 60 * 60 * 24
+export const BOSTON_SEED_V2_PATH = 'data/boston-seed.v2.json'
 export const MAJOR_ROAD_HARD_NOISE_METERS = 30
 export const MAJOR_ROAD_SOFT_NOISE_METERS = 180
 export const RAIL_HARD_NOISE_METERS = 45
@@ -37,12 +203,22 @@ export const AIRPORT_SOFT_NOISE_METERS = 4200
 export const TRAFFIC_MAX_AADT = 85_000
 export const BUILDING_STORE_LIMIT = 120_000
 export const RESIDENTIAL_BUILDING_EVIDENCE_METERS = 95
-export const LAND_EVIDENCE_BUFFER_METERS = 125
 export const ROAD_SURFACE_NO_GO_BUFFER_METERS = 12
 export const METERS_PER_DEGREE_LAT = 111_320
 export const CRIME_RESOURCE_ID = 'b973d8cb-eeb2-4e7e-99da-c92938efc9c0'
-export const MAX_CITY_LAT_SPAN = 0.12
-export const MAX_CITY_LNG_SPAN = 0.14
+export const MAX_CITY_LAT_SPAN = 0.16
+export const MAX_CITY_LNG_SPAN = 0.2
+
+/**
+ * Healthy, CORS-enabled Overpass endpoints in priority order.
+ * Broken overpass.kumi.systems (HTTP 504) has been removed.
+ */
+export const OVERPASS_ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://lz4.overpass-api.de/api/interpreter',
+  'https://z.overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+] as const
 
 export const CITY_OPTIONS: CityConfig[] = [
   {
@@ -51,6 +227,7 @@ export const CITY_OPTIONS: CityConfig[] = [
     state: 'MA',
     city: 'Boston',
     bounds: BOSTON_BOUNDS,
+    boundaryAreas: BOSTON_METRO_BOUNDARY_AREAS,
     center: BOSTON_CENTER,
     checkpoints: [
       { name: 'Back Bay', lat: 42.3503, lng: -71.081 },
@@ -70,7 +247,8 @@ export const CITY_OPTIONS: CityConfig[] = [
     countryCode: 'us',
     state: 'MA',
     city: 'Cambridge',
-    bounds: { south: 42.3455, west: -71.1605, north: 42.4052, east: -71.0638 },
+    bounds: { south: 42.352, west: -71.161, north: 42.4052, east: -71.0635 },
+    boundaryAreas: [{ points: CAMBRIDGE_CITY_RING }],
     center: { lat: 42.3736, lng: -71.1097 },
     checkpoints: [
       { name: 'Harvard Square', lat: 42.3734, lng: -71.1189 },
@@ -86,7 +264,8 @@ export const CITY_OPTIONS: CityConfig[] = [
     countryCode: 'us',
     state: 'MA',
     city: 'Somerville',
-    bounds: { south: 42.372, west: -71.1352, north: 42.4147, east: -71.0705 },
+    bounds: { south: 42.372, west: -71.1355, north: 42.4184, east: -71.0705 },
+    boundaryAreas: [{ points: SOMERVILLE_CITY_RING }],
     center: { lat: 42.3876, lng: -71.0995 },
     checkpoints: [
       { name: 'Davis Square', lat: 42.3967, lng: -71.1223 },
@@ -101,7 +280,8 @@ export const CITY_OPTIONS: CityConfig[] = [
     countryCode: 'us',
     state: 'MA',
     city: 'Brookline',
-    bounds: { south: 42.2958, west: -71.1578, north: 42.3548, east: -71.1064 },
+    bounds: { south: 42.2942, west: -71.1795, north: 42.3515, east: -71.105 },
+    boundaryAreas: [{ points: BROOKLINE_CITY_RING }],
     center: { lat: 42.3318, lng: -71.1212 },
     checkpoints: [
       { name: 'Brookline Village', lat: 42.3329, lng: -71.1185 },
@@ -293,41 +473,59 @@ export const MAJOR_CITIES_BY_REGION: Record<string, string[]> = {
   ],
 }
 
+/**
+ * Capability-gated criteria: `registry` is marked `optionalWhenEmpty: true` so when
+ * `registryRiskPoints` is empty it is hidden from UI controls and excluded from scoring weights.
+ */
 export const INITIAL_CRITERIA: Criterion[] = [
-  { id: 'parks', label: 'Parks', enabled: true, weight: 58, thresholdKm: 1.2, mode: 'nearIsGood' },
-  { id: 'groceries', label: 'Groceries', enabled: true, weight: 62, thresholdKm: 1, mode: 'nearIsGood' },
-  { id: 'noise', label: 'Noise', enabled: true, weight: 76, thresholdKm: 1.15, mode: 'farIsGood' },
-  { id: 'transit', label: 'Transit', enabled: true, weight: 58, thresholdKm: 0.9, mode: 'nearIsGood' },
-  { id: 'center', label: 'Center', enabled: true, weight: 88, thresholdKm: 12, mode: 'centerAccess' },
-  { id: 'crime', label: 'Crime', enabled: true, weight: 96, thresholdKm: 1, mode: 'belowAverageIsGood' },
-  { id: 'registry', label: 'Registry', enabled: true, weight: 82, thresholdKm: 1, mode: 'belowAverageIsGood' },
+  { id: 'parks', label: 'Parks', enabled: true, weight: 60, thresholdKm: 1.2, mode: 'nearIsGood' },
+  { id: 'groceries', label: 'Groceries', enabled: true, weight: 64, thresholdKm: 1, mode: 'nearIsGood' },
+  { id: 'noise', label: 'Noise', enabled: true, weight: 78, thresholdKm: 1.15, mode: 'farIsGood' },
+  { id: 'transit', label: 'Transit', enabled: true, weight: 62, thresholdKm: 0.9, mode: 'nearIsGood' },
+  { id: 'center', label: 'Center', enabled: true, weight: 84, thresholdKm: 12, mode: 'centerAccess' },
+  {
+    id: 'crime',
+    label: 'Crime',
+    enabled: true,
+    weight: 92,
+    thresholdKm: 1,
+    mode: 'belowAverageIsGood',
+    optionalWhenEmpty: true,
+  },
+  {
+    id: 'registry',
+    label: 'Registry',
+    enabled: false,
+    weight: 0,
+    thresholdKm: 1,
+    mode: 'belowAverageIsGood',
+    optionalWhenEmpty: true,
+  },
 ]
 
+/**
+ * Clean 2x2 scoring profiles (all weights strictly <= 100; resolves 2+2+1 orphan layout).
+ */
 export const EVALUATION_PROFILES: EvaluationProfile[] = [
   {
     id: 'balanced',
     label: 'Balanced',
-    weights: { parks: 58, groceries: 62, noise: 76, transit: 58, center: 88, crime: 96, registry: 82 },
+    weights: { parks: 60, groceries: 64, noise: 78, transit: 62, center: 84, crime: 92, registry: 70 },
   },
   {
     id: 'quiet',
-    label: 'Quiet premium',
-    weights: { parks: 64, groceries: 48, noise: 100, transit: 38, center: 64, crime: 100, registry: 88 },
+    label: 'Quiet',
+    weights: { parks: 68, groceries: 48, noise: 100, transit: 38, center: 62, crime: 100, registry: 80 },
   },
   {
     id: 'carfree',
     label: 'Car-free',
-    weights: { parks: 50, groceries: 76, noise: 70, transit: 96, center: 98, crime: 88, registry: 74 },
+    weights: { parks: 52, groceries: 78, noise: 70, transit: 98, center: 96, crime: 86, registry: 65 },
   },
   {
     id: 'family',
     label: 'Family',
-    weights: { parks: 84, groceries: 68, noise: 90, transit: 48, center: 58, crime: 100, registry: 100 },
-  },
-  {
-    id: 'investor',
-    label: 'Investor',
-    weights: { parks: 46, groceries: 58, noise: 72, transit: 86, center: 106, crime: 92, registry: 80 },
+    weights: { parks: 86, groceries: 70, noise: 92, transit: 50, center: 56, crime: 100, registry: 90 },
   },
 ]
 
@@ -362,15 +560,29 @@ export const INITIAL_LOAD_STAGES: Record<LoadStageId, LoadStage> = {
   buildings: { label: 'Buildings', status: 'idle' },
 }
 
-export const SCORE_BANDS = [
-  { min: 0, max: 10, range: '0-10', label: 'Non-residential', color: '#d7191c', rgb: [215, 25, 28] },
-  { min: 11, max: 20, range: '11-20', label: 'Critical', color: '#d7191c', rgb: [215, 25, 28] },
-  { min: 21, max: 30, range: '21-30', label: 'Very poor', color: '#e85b20', rgb: [232, 91, 32] },
-  { min: 31, max: 40, range: '31-40', label: 'Poor', color: '#f07c24', rgb: [240, 124, 36] },
-  { min: 41, max: 50, range: '41-50', label: 'Below average', color: '#f4b63f', rgb: [244, 182, 63] },
-  { min: 51, max: 60, range: '51-60', label: 'Average', color: '#f4d03f', rgb: [244, 208, 63] },
-  { min: 61, max: 70, range: '61-70', label: 'Good', color: '#32a852', rgb: [50, 168, 82] },
-  { min: 71, max: 80, range: '71-80', label: 'Very good', color: '#1aa577', rgb: [26, 165, 119] },
-  { min: 81, max: 90, range: '81-90', label: 'Excellent', color: '#1787e0', rgb: [23, 135, 224] },
-  { min: 91, max: 100, range: '91-100', label: 'Top', color: '#7b2ff7', rgb: [123, 47, 247] },
+export type ScoreBandDefinition = {
+  id: ScoreBandId
+  min: number
+  max: number
+  range: string
+  label: string
+  color: string
+  rgb: readonly [number, number, number]
+}
+
+/**
+ * Refined cartographic score bands (terracotta-coral -> warm amber -> sage-emerald)
+ * replacing the harsh neon rainbow ramp.
+ */
+export const SCORE_BANDS: readonly ScoreBandDefinition[] = [
+  { id: 'non-residential', min: 0, max: 10, range: '0-10', label: 'Non-residential', color: '#a8332a', rgb: [168, 51, 42] },
+  { id: 'critical', min: 11, max: 20, range: '11-20', label: 'Critical', color: '#c04034', rgb: [192, 64, 52] },
+  { id: 'very-poor', min: 21, max: 30, range: '21-30', label: 'Very poor', color: '#d15a3b', rgb: [209, 90, 59] },
+  { id: 'poor', min: 31, max: 40, range: '31-40', label: 'Poor', color: '#df7d3a', rgb: [223, 125, 58] },
+  { id: 'below-average', min: 41, max: 50, range: '41-50', label: 'Below average', color: '#e5a33c', rgb: [229, 163, 60] },
+  { id: 'average', min: 51, max: 60, range: '51-60', label: 'Average', color: '#d8be48', rgb: [216, 190, 72] },
+  { id: 'good', min: 61, max: 70, range: '61-70', label: 'Good', color: '#78b85e', rgb: [120, 184, 94] },
+  { id: 'very-good', min: 71, max: 80, range: '71-80', label: 'Very good', color: '#39a86c', rgb: [57, 168, 108] },
+  { id: 'excellent', min: 81, max: 90, range: '81-90', label: 'Excellent', color: '#1f9868', rgb: [31, 152, 104] },
+  { id: 'top', min: 91, max: 100, range: '91-100', label: 'Top', color: '#137c5b', rgb: [19, 124, 91] },
 ] as const

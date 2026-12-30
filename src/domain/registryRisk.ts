@@ -1,7 +1,7 @@
 import { REGISTRY_RISK_RADIUS_METERS } from './config'
 import { boundsCachePart, cachedRequest } from './apiCache'
-import { clamp, latLngToMeters, metersPerDegreeLngForBounds } from './geo'
-import type { MapBounds, RegistryRiskLevel, RegistryRiskPoint } from './types'
+import { boundsContainPoint, clamp, latLngToMeters, metersPerDegreeLngForBounds } from './geo'
+import type { LatLng, MapBounds, RegistryRiskLevel, RegistryRiskPoint } from './types'
 
 type RegistryRiskPayload = {
   points?: Array<{
@@ -22,6 +22,8 @@ const riskWeightByLevel: Record<RegistryRiskLevel, number> = {
   high: 1,
 }
 
+export const REGISTRY_KDE_SIGMA_METERS = REGISTRY_RISK_RADIUS_METERS * 0.45
+
 const normalizeRiskLevel = (value: unknown): RegistryRiskLevel => {
   const normalized = String(value ?? '').trim().toLowerCase()
 
@@ -39,12 +41,6 @@ const normalizeRiskLevel = (value: unknown): RegistryRiskLevel => {
 
   return 'unknown'
 }
-
-const pointInBounds = (point: RegistryRiskPoint, bounds: MapBounds) =>
-  point.lat >= bounds.south &&
-  point.lat <= bounds.north &&
-  point.lng >= bounds.west &&
-  point.lng <= bounds.east
 
 const parseRegistryRiskPayload = (
   payload: RegistryRiskPayload,
@@ -69,19 +65,27 @@ const parseRegistryRiskPayload = (
         source: item.source ?? 'local dataset',
       }
 
-      return pointInBounds(point, bounds) ? point : null
+      return boundsContainPoint(bounds, point) ? point : null
     })
     .filter((point): point is RegistryRiskPoint => Boolean(point))
+
+const getBaseUrl = (): string => {
+  try {
+    return import.meta.env?.BASE_URL ?? '/'
+  } catch {
+    return '/'
+  }
+}
 
 export const fetchRegistryRiskPoints = async (
   signal: AbortSignal,
   bounds: MapBounds,
   force = false,
-) =>
+): Promise<RegistryRiskPoint[]> =>
   cachedRequest<RegistryRiskPoint[]>(
     `registry-risk:${boundsCachePart(bounds)}`,
     async () => {
-      const response = await fetch(`${import.meta.env.BASE_URL}registry-risk.json`, { signal })
+      const response = await fetch(`${getBaseUrl()}registry-risk.json`, { signal })
 
       if (response.status === 404) {
         return []
@@ -92,38 +96,47 @@ export const fetchRegistryRiskPoints = async (
       }
 
       const payload = (await response.json()) as RegistryRiskPayload
-
       return parseRegistryRiskPayload(payload, bounds)
     },
     { force },
   )
 
+/**
+ * Computes registry risk score at a single point using the exact same meter-based
+ * Gaussian kernel as the spatial KDE field so point inspector and map agree 100%.
+ */
 export const registryRiskScoreAtPoint = (
-  point: { lat: number; lng: number },
+  point: LatLng,
   registryRiskPoints: RegistryRiskPoint[],
   averageRegistryDensity: number,
   bounds: MapBounds,
   metersPerDegreeLng = metersPerDegreeLngForBounds(bounds),
-) => {
+): number => {
   if (registryRiskPoints.length === 0) {
     return 0.5
   }
 
   const center = latLngToMeters(point, bounds, metersPerDegreeLng)
+  const twoSigmaSq = 2 * REGISTRY_KDE_SIGMA_METERS * REGISTRY_KDE_SIGMA_METERS
+  const maxDistSq = REGISTRY_RISK_RADIUS_METERS * REGISTRY_RISK_RADIUS_METERS
   let localWeightedDensity = 0
 
-  for (const registryPoint of registryRiskPoints) {
-    const registryMeters = latLngToMeters(registryPoint, bounds, metersPerDegreeLng)
-    const distance = Math.hypot(center.x - registryMeters.x, center.y - registryMeters.y)
+  for (let i = 0; i < registryRiskPoints.length; i += 1) {
+    const rp = registryRiskPoints[i]
+    const rx = (rp.lng - bounds.west) * metersPerDegreeLng
+    const ry = (bounds.north - rp.lat) * 111_320
+    const dx = center.x - rx
+    const dy = center.y - ry
+    const distSq = dx * dx + dy * dy
 
-    if (distance <= REGISTRY_RISK_RADIUS_METERS) {
-      const normalizedDistance = distance / REGISTRY_RISK_RADIUS_METERS
-      localWeightedDensity +=
-        registryPoint.weight * Math.exp(-(normalizedDistance * normalizedDistance) / 0.5)
+    if (distSq <= maxDistSq) {
+      localWeightedDensity += rp.weight * Math.exp(-distSq / twoSigmaSq)
     }
   }
 
-  const baseline = Math.max(averageRegistryDensity * 1.6, 0.18)
+  if (localWeightedDensity <= 0 || averageRegistryDensity <= 0) {
+    return 1
+  }
 
-  return clamp(1 - localWeightedDensity / (baseline * 2.6))
+  return clamp(Math.exp(-localWeightedDensity / (averageRegistryDensity * 2.5)))
 }

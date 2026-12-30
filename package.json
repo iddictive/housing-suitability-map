@@ -1,5 +1,5 @@
 {
-  "name": "new-chat",
+  "name": "housing-suitability-map",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -10,8 +10,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@turf/distance": "^7.3.5",
-    "@turf/helpers": "^7.3.5",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.11.0",
     "react": "^19.2.5",

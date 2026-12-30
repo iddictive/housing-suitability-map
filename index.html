@@ -1,19 +1,42 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Housing Suitability Map</title>
-    <meta name="description" content="Compare places to live using an interactive map. Explore transit, services, and land-use signals, and inspect the sources behind each score." />
+    <meta
+      name="description"
+      content="Compare neighborhoods and addresses using an interactive suitability map across parks, groceries, transit, noise, center access, and safety signals."
+    />
+    <meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101010" media="(prefers-color-scheme: dark)" />
     <link rel="canonical" href="https://iddictive.github.io/housing-suitability-map/" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      ;(function () {
+        try {
+          var p = new URLSearchParams(window.location.search).get('theme')
+          var saved = window.localStorage.getItem('hsm-theme')
+          var theme = p === 'dark' || p === 'light' ? p : saved === 'dark' || saved === 'light' ? saved : 'light'
+          document.documentElement.dataset.theme = theme
+        } catch (_) {}
+      })()
+    </script>
   </head>
   <body>
     <div id="root">
       <noscript>
-        <main style="padding: 1rem; max-width: 48rem">
+        <main style="padding: 1.5rem; max-width: 44rem; font-family: system-ui, sans-serif">
           <h1>Housing Suitability Map</h1>
-          <p>Enable JavaScript to compare areas on the map, or <a href="https://github.com/iddictive/housing-suitability-map#how-it-works">read how the map scores locations and where its data comes from</a>.</p>
+          <p>
+            Enable JavaScript to explore suitability, risk, and potential scores across neighborhoods.
+          </p>
         </main>
       </noscript>
     </div>

@@ -1,7 +1,26 @@
-import { REGION_OPTIONS } from './config'
+import {
+  BOSTON_BOUNDS,
+  CITY_OPTIONS,
+  MAJOR_CITIES_BY_REGION,
+  REGION_OPTIONS,
+} from './config'
 import { boundsCachePart, cachedRequest } from './apiCache'
-import { centerForBounds, genericCityCheckpoints, limitBoundsAroundCenter } from './geo'
-import type { CityConfig, LatLng, MapBounds, RegionOption } from './types'
+import {
+  boundsContainPoint,
+  centerForBounds,
+  genericCityCheckpoints,
+  limitBoundsAroundCenter,
+  simplifyPolygonRingMeters,
+} from './geo'
+import type {
+  CityConfig,
+  CountryCode,
+  LatLng,
+  MapBounds,
+  PolygonArea,
+  RegionOption,
+  SearchSuggestion,
+} from './types'
 
 type NominatimPlace = {
   lat: string
@@ -9,6 +28,7 @@ type NominatimPlace = {
   display_name: string
   addresstype?: string
   type?: string
+  category?: string
   address?: Record<string, string | undefined>
   boundingbox?: [string, string, string, string]
   geojson?: {
@@ -17,9 +37,80 @@ type NominatimPlace = {
   }
 }
 
-export const isUsZipCode = (value: string) => /^\d{5}(?:-\d{4})?$/.test(value.trim())
+const CITY_ALIASES: Record<string, string> = {
+  boston: 'ma-boston',
+  'boston, ma': 'ma-boston',
+  'boston, massachusetts': 'ma-boston',
+  бостон: 'ma-boston',
+  cambridge: 'ma-cambridge',
+  'cambridge, ma': 'ma-cambridge',
+  'cambridge, massachusetts': 'ma-cambridge',
+  кембридж: 'ma-cambridge',
+  somerville: 'ma-somerville',
+  'somerville, ma': 'ma-somerville',
+  сомервилл: 'ma-somerville',
+  сомервиль: 'ma-somerville',
+  brookline: 'ma-brookline',
+  'brookline, ma': 'ma-brookline',
+  бруклайн: 'ma-brookline',
+  moscow: 'ru-moscow',
+  москва: 'ru-moscow',
+  'saint petersburg': 'ru-saint-petersburg',
+  'st petersburg': 'ru-saint-petersburg',
+  'st. petersburg': 'ru-saint-petersburg',
+  'санкт-петербург': 'ru-saint-petersburg',
+  'санкт петербург': 'ru-saint-petersburg',
+  петербург: 'ru-saint-petersburg',
+  питер: 'ru-saint-petersburg',
+  спб: 'ru-saint-petersburg',
+  kazan: 'ru-kazan',
+  казань: 'ru-kazan',
+  yekaterinburg: 'ru-yekaterinburg',
+  ekaterinburg: 'ru-yekaterinburg',
+  екатеринбург: 'ru-yekaterinburg',
+}
 
-export const titleCasePlaceName = (value: string) =>
+/** Well-known Greater Boston ZIP fallback metadata (used for suggestions & offline resilience). */
+const KNOWN_METRO_ZIPS: Record<string, { city: string; state: string; lat: number; lng: number }> = {
+  '02108': { city: 'Beacon Hill', state: 'MA', lat: 42.3578, lng: -71.0645 },
+  '02109': { city: 'North End', state: 'MA', lat: 42.3629, lng: -71.0531 },
+  '02110': { city: 'Downtown Boston', state: 'MA', lat: 42.3563, lng: -71.0518 },
+  '02111': { city: 'Chinatown', state: 'MA', lat: 42.3511, lng: -71.0616 },
+  '02113': { city: 'North End', state: 'MA', lat: 42.3651, lng: -71.0558 },
+  '02114': { city: 'West End', state: 'MA', lat: 42.3621, lng: -71.0684 },
+  '02115': { city: 'Fenway', state: 'MA', lat: 42.3429, lng: -71.0924 },
+  '02116': { city: 'Back Bay', state: 'MA', lat: 42.3502, lng: -71.0764 },
+  '02118': { city: 'South End', state: 'MA', lat: 42.3396, lng: -71.0722 },
+  '02119': { city: 'Roxbury', state: 'MA', lat: 42.3237, lng: -71.0842 },
+  '02120': { city: 'Mission Hill', state: 'MA', lat: 42.3333, lng: -71.1011 },
+  '02122': { city: 'Dorchester', state: 'MA', lat: 42.2951, lng: -71.0535 },
+  '02124': { city: 'Dorchester', state: 'MA', lat: 42.2856, lng: -71.0722 },
+  '02125': { city: 'Dorchester', state: 'MA', lat: 42.3154, lng: -71.0596 },
+  '02127': { city: 'South Boston', state: 'MA', lat: 42.3358, lng: -71.0413 },
+  '02128': { city: 'East Boston', state: 'MA', lat: 42.3752, lng: -71.0352 },
+  '02129': { city: 'Charlestown', state: 'MA', lat: 42.3792, lng: -71.0626 },
+  '02130': { city: 'Jamaica Plain', state: 'MA', lat: 42.3112, lng: -71.1135 },
+  '02131': { city: 'Roslindale', state: 'MA', lat: 42.2836, lng: -71.1268 },
+  '02132': { city: 'West Roxbury', state: 'MA', lat: 42.2799, lng: -71.1604 },
+  '02134': { city: 'Allston', state: 'MA', lat: 42.3552, lng: -71.1328 },
+  '02135': { city: 'Brighton', state: 'MA', lat: 42.3501, lng: -71.1546 },
+  '02138': { city: 'Cambridge', state: 'MA', lat: 42.3778, lng: -71.1286 },
+  '02139': { city: 'Cambridge', state: 'MA', lat: 42.3641, lng: -71.1023 },
+  '02140': { city: 'North Cambridge', state: 'MA', lat: 42.3935, lng: -71.1324 },
+  '02141': { city: 'East Cambridge', state: 'MA', lat: 42.3705, lng: -71.0846 },
+  '02142': { city: 'Kendall Square', state: 'MA', lat: 42.3627, lng: -71.0842 },
+  '02143': { city: 'Somerville', state: 'MA', lat: 42.3821, lng: -71.0962 },
+  '02144': { city: 'Somerville', state: 'MA', lat: 42.3987, lng: -71.1225 },
+  '02145': { city: 'Somerville', state: 'MA', lat: 42.3924, lng: -71.0906 },
+  '02210': { city: 'Seaport', state: 'MA', lat: 42.3489, lng: -71.0445 },
+  '02215': { city: 'Fenway-Kenmore', state: 'MA', lat: 42.3474, lng: -71.1016 },
+  '02445': { city: 'Brookline', state: 'MA', lat: 42.3266, lng: -71.1277 },
+  '02446': { city: 'Brookline', state: 'MA', lat: 42.3422, lng: -71.1213 },
+}
+
+export const isUsZipCode = (value: string): boolean => /^\d{5}(?:-\d{4})?$/.test(value.trim())
+
+export const titleCasePlaceName = (value: string): string =>
   value
     .trim()
     .split(/\s+/)
@@ -27,7 +118,6 @@ export const titleCasePlaceName = (value: string) =>
       if (/^[A-Z]{2,}$/.test(word) || /^\d/.test(word)) {
         return word
       }
-
       return word
         .split('-')
         .map((part) => (part ? `${part[0].toUpperCase()}${part.slice(1).toLowerCase()}` : part))
@@ -35,74 +125,88 @@ export const titleCasePlaceName = (value: string) =>
     })
     .join(' ')
 
-export const slugifyFilePart = (value: string) =>
+export const slugifyFilePart = (value: string): string =>
   value
     .trim()
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '') || 'region'
 
-const normalizeRing = (points: LatLng[]) => {
+export function findCityById(id: string): CityConfig | undefined {
+  return CITY_OPTIONS.find((city) => city.id === id)
+}
+
+const regionByCode = new Map<string, RegionOption>(
+  REGION_OPTIONS.map((region) => [region.code.toUpperCase(), region]),
+)
+
+const regionByLowerName = new Map<string, RegionOption>(
+  REGION_OPTIONS.map((region) => [region.name.toLowerCase(), region]),
+)
+
+const resolveRegionFromAddress = (
+  address?: Record<string, string | undefined>,
+): { countryCode: CountryCode; state: string } => {
+  const ccRaw = (address?.country_code ?? '').toLowerCase()
+  const countryCode: CountryCode = ccRaw === 'us' ? 'us' : ccRaw === 'ru' ? 'ru' : 'global'
+
+  if (countryCode === 'us') {
+    const isoLvl4 = address?.['ISO3166-2-lvl4']
+    if (isoLvl4 && isoLvl4.toUpperCase().startsWith('US-')) {
+      const code = isoLvl4.slice(3).toUpperCase()
+      if (regionByCode.has(code)) {
+        return { countryCode: 'us', state: code }
+      }
+    }
+    const stateName = (address?.state ?? '').toLowerCase()
+    const matched = regionByLowerName.get(stateName)
+    if (matched) {
+      return { countryCode: 'us', state: matched.code }
+    }
+    return { countryCode: 'us', state: 'US' }
+  }
+
+  if (countryCode === 'ru') {
+    return { countryCode: 'ru', state: 'RU' }
+  }
+
+  return {
+    countryCode: 'global',
+    state: (address?.country_code ?? 'GL').toUpperCase(),
+  }
+}
+
+const normalizeRing = (points: LatLng[]): LatLng[] => {
   if (points.length > 1) {
     const first = points[0]
     const last = points[points.length - 1]
-
     if (Math.abs(first.lat - last.lat) < 1e-8 && Math.abs(first.lng - last.lng) < 1e-8) {
       return points.slice(0, -1)
     }
   }
-
   return points
 }
 
-const isCityLevelPlace = (place: NominatimPlace) => {
-  const address = place.address ?? {}
-  const hasLocality = Boolean(
-    address.city ||
-      address.town ||
-      address.village ||
-      address.municipality ||
-      address.borough ||
-      address.township ||
-      address.hamlet,
-  )
-
-  if (hasLocality) {
-    return true
-  }
-
-  return ['city', 'town', 'village', 'municipality', 'borough', 'township', 'hamlet'].includes(
-    place.addresstype ?? '',
-  )
-}
-
 const latLngFromGeoJsonPosition = (position: unknown): LatLng | null => {
-  if (!Array.isArray(position) || position.length < 2) {
-    return null
-  }
-
+  if (!Array.isArray(position) || position.length < 2) return null
   const lng = Number(position[0])
   const lat = Number(position[1])
-
   return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null
 }
 
 const latLngRingFromGeoJsonRing = (ring: unknown): LatLng[] => {
-  if (!Array.isArray(ring)) {
-    return []
-  }
-
+  if (!Array.isArray(ring)) return []
   const points = ring
     .map(latLngFromGeoJsonPosition)
     .filter((point): point is LatLng => Boolean(point))
-
   return normalizeRing(points)
 }
 
-const cityBoundaryAreasFromGeoJson = (geojson: NominatimPlace['geojson']) => {
-  if (!geojson?.coordinates) {
-    return []
-  }
+const cityBoundaryAreasFromGeoJson = (
+  geojson: NominatimPlace['geojson'],
+  bounds: MapBounds,
+): PolygonArea[] => {
+  if (!geojson?.coordinates) return []
 
   const polygons =
     geojson.type === 'Polygon'
@@ -112,174 +216,599 @@ const cityBoundaryAreasFromGeoJson = (geojson: NominatimPlace['geojson']) => {
         : []
 
   return polygons
-    .map((polygon) => {
-      if (!Array.isArray(polygon)) {
-        return null
-      }
-
+    .map((polygon): PolygonArea | null => {
+      if (!Array.isArray(polygon)) return null
       const [outerRing, ...innerRings] = polygon
-      const points = latLngRingFromGeoJsonRing(outerRing)
+      const rawOuter = latLngRingFromGeoJsonRing(outerRing)
+      if (rawOuter.length < 3) return null
 
-      if (points.length < 3) {
-        return null
-      }
+      const simplifiedOuter = simplifyPolygonRingMeters(rawOuter, 35, bounds)
+      if (simplifiedOuter.length < 3) return null
 
       const holes = innerRings
         .map(latLngRingFromGeoJsonRing)
         .filter((hole) => hole.length >= 3)
+        .map((hole) => simplifyPolygonRingMeters(hole, 35, bounds))
+        .filter((hole) => hole.length >= 3)
 
-      return { points, holes }
+      return {
+        points: simplifiedOuter,
+        holes: holes.length > 0 ? holes : undefined,
+      }
     })
-    .filter((area): area is { points: LatLng[]; holes: LatLng[][] } => Boolean(area))
+    .filter((area): area is PolygonArea => Boolean(area))
+}
+
+const localityNameFromPlace = (place: NominatimPlace, fallback: string): string => {
+  const addr = place.address ?? {}
+  const locality =
+    addr.city ||
+    addr.town ||
+    addr.village ||
+    addr.municipality ||
+    addr.borough ||
+    addr.suburb ||
+    addr.neighbourhood ||
+    addr.county
+
+  if (locality) {
+    return locality
+  }
+
+  const firstSegment = place.display_name.split(',')[0]?.trim()
+  return firstSegment || fallback
+}
+
+const isCityOrAreaPlace = (place: NominatimPlace): boolean => {
+  const addr = place.address ?? {}
+  if (
+    addr.city ||
+    addr.town ||
+    addr.village ||
+    addr.municipality ||
+    addr.borough ||
+    addr.township ||
+    addr.hamlet ||
+    addr.suburb ||
+    addr.neighbourhood ||
+    addr.postcode
+  ) {
+    return true
+  }
+
+  return [
+    'city',
+    'town',
+    'village',
+    'municipality',
+    'borough',
+    'township',
+    'hamlet',
+    'suburb',
+    'neighbourhood',
+    'quarter',
+    'postcode',
+    'administrative',
+  ].includes(place.addresstype ?? place.type ?? '')
+}
+
+const clampZipBounds = (rawBounds: MapBounds | null, center: LatLng): MapBounds => {
+  const minHalfLat = 0.014
+  const minHalfLng = 0.019
+  const maxHalfLat = 0.04
+  const maxHalfLng = 0.052
+
+  if (!rawBounds) {
+    return {
+      south: center.lat - 0.018,
+      north: center.lat + 0.018,
+      west: center.lng - 0.024,
+      east: center.lng + 0.024,
+    }
+  }
+
+  const halfLat = Math.min(
+    maxHalfLat,
+    Math.max(minHalfLat, (rawBounds.north - rawBounds.south) / 2),
+  )
+  const halfLng = Math.min(
+    maxHalfLng,
+    Math.max(minHalfLng, (rawBounds.east - rawBounds.west) / 2),
+  )
+
+  const candidate: MapBounds = {
+    south: center.lat - halfLat,
+    north: center.lat + halfLat,
+    west: center.lng - halfLng,
+    east: center.lng + halfLng,
+  }
+
+  // If the ZIP center lies inside Greater Boston, clamp cleanly within BOSTON_BOUNDS
+  // so it hits the instant zero-network Boston v2 seed!
+  if (boundsContainPoint(BOSTON_BOUNDS, center)) {
+    return {
+      south: Math.max(BOSTON_BOUNDS.south, candidate.south),
+      north: Math.min(BOSTON_BOUNDS.north, candidate.north),
+      west: Math.max(BOSTON_BOUNDS.west, candidate.west),
+      east: Math.min(BOSTON_BOUNDS.east, candidate.east),
+    }
+  }
+
+  return candidate
 }
 
 const cityConfigFromNominatimPlace = (
   place: NominatimPlace,
-  region: RegionOption,
-  label: string,
+  fallbackLabel: string,
   idPrefix: string,
+  isZip = false,
 ): CityConfig => {
   const lat = Number(place.lat)
   const lng = Number(place.lon)
+  const center: LatLng = { lat, lng }
+  const { countryCode, state } = resolveRegionFromAddress(place.address)
   const [southRaw, northRaw, westRaw, eastRaw] = place.boundingbox ?? []
-  const bounds = {
+  const parsedBounds: MapBounds = {
     south: Number(southRaw),
     north: Number(northRaw),
     west: Number(westRaw),
     east: Number(eastRaw),
   }
-  const fallbackBounds = {
-    south: lat - 0.025,
-    north: lat + 0.025,
-    west: lng - 0.035,
-    east: lng + 0.035,
+  const hasFiniteBounds =
+    Object.values(parsedBounds).every(Number.isFinite) &&
+    parsedBounds.north > parsedBounds.south &&
+    parsedBounds.east > parsedBounds.west
+
+  const fallbackBounds: MapBounds = {
+    south: lat - 0.032,
+    north: lat + 0.032,
+    west: lng - 0.044,
+    east: lng + 0.044,
   }
-  const center = { lat, lng }
-  const boundaryAreas = cityBoundaryAreasFromGeoJson(place.geojson)
-  const hasFiniteBounds = Object.values(bounds).every(Number.isFinite)
-  const cityLatSpan = bounds.north - bounds.south
-  const cityLngSpan = bounds.east - bounds.west
-  const canUseBoundaryBounds =
-    boundaryAreas.length > 0 &&
-    hasFiniteBounds &&
-    cityLatSpan > 0 &&
-    cityLngSpan > 0 &&
-    cityLatSpan <= 0.9 &&
-    cityLngSpan <= 1.2
-  const limitedBounds = limitBoundsAroundCenter(hasFiniteBounds ? bounds : fallbackBounds, center)
-  const safeBounds = canUseBoundaryBounds ? bounds : limitedBounds
+
+  let safeBounds: MapBounds
+  let dataBounds: MapBounds | undefined
+  let boundaryAreas: PolygonArea[] | undefined
+
+  if (isZip) {
+    safeBounds = clampZipBounds(hasFiniteBounds ? parsedBounds : null, center)
+  } else {
+    const limitedBounds = limitBoundsAroundCenter(
+      hasFiniteBounds ? parsedBounds : fallbackBounds,
+      center,
+    )
+    const rawAreas = cityBoundaryAreasFromGeoJson(place.geojson, limitedBounds)
+    const latSpan = hasFiniteBounds ? parsedBounds.north - parsedBounds.south : 0
+    const lngSpan = hasFiniteBounds ? parsedBounds.east - parsedBounds.west : 0
+    const canUseBoundaryBounds =
+      rawAreas.length > 0 && hasFiniteBounds && latSpan <= 0.45 && lngSpan <= 0.55
+
+    safeBounds = canUseBoundaryBounds ? parsedBounds : limitedBounds
+    dataBounds = canUseBoundaryBounds && (latSpan > 0.16 || lngSpan > 0.2) ? limitedBounds : undefined
+    boundaryAreas = rawAreas.length > 0 ? rawAreas : undefined
+  }
+
+  const label = isZip ? fallbackLabel : localityNameFromPlace(place, fallbackLabel)
 
   return {
-    id: `${idPrefix}-${region.code}-${slugifyFilePart(label)}`,
-    countryCode: region.countryCode,
-    state: region.code,
+    id: `${idPrefix}-${state.toLowerCase()}-${slugifyFilePart(label)}`,
+    countryCode,
+    state,
     city: label,
     bounds: safeBounds,
-    dataBounds: canUseBoundaryBounds ? limitedBounds : undefined,
-    boundaryAreas: boundaryAreas.length > 0 ? boundaryAreas : undefined,
+    dataBounds,
+    boundaryAreas,
     center,
     checkpoints: genericCityCheckpoints(label, safeBounds, center),
+    isCustomSelection: false,
   }
 }
 
-const citySearchQuery = (city: string, region: RegionOption) =>
-  region.countryCode === 'us'
-    ? `${city}, ${region.name}, ${region.countryName}`
-    : `${city}, ${region.countryName}`
+export function getSearchSuggestions(query: string): SearchSuggestion[] {
+  const trimmed = query.trim()
+  const lower = trimmed.toLowerCase()
 
-export const fetchCityConfig = async (regionCode: string, cityName: string): Promise<CityConfig> => {
-  const region = REGION_OPTIONS.find((item) => item.code === regionCode)
-  const city = titleCasePlaceName(cityName)
-
-  if (!region || city.length === 0) {
-    throw new Error('city required')
+  if (!trimmed) {
+    return CITY_OPTIONS.map((city) => ({
+      id: city.id,
+      label: city.city,
+      sublabel: city.countryCode === 'us' ? `${city.state}, USA` : 'Russia',
+      kind: 'preset',
+      cityConfig: city,
+      query: city.countryCode === 'us' ? `${city.city}, ${city.state}` : city.city,
+    }))
   }
 
-  if (
-    [region.name.toLowerCase(), region.code.toLowerCase(), region.countryName.toLowerCase()].includes(
-      city.toLowerCase(),
-    )
-  ) {
-    throw new Error('city required')
-  }
+  const suggestions: SearchSuggestion[] = []
+  const seenIds = new Set<string>()
 
-  const searchParams = new URLSearchParams({
-    format: 'jsonv2',
-    limit: '5',
-    countrycodes: region.countryCode,
-    addressdetails: '1',
-    polygon_geojson: '1',
-    q: citySearchQuery(city, region),
-  })
-  const cacheKey = `geocode:${region.code}:${city.toLowerCase()}`
-  const places = await cachedRequest<NominatimPlace[]>(cacheKey, async () => {
-    const response = await fetch(`https://nominatim.openstreetmap.org/search?${searchParams}`)
-
-    if (!response.ok) {
-      throw new Error(`Nominatim ${response.status}`)
+  // 1. US ZIP code suggestion (3 to 5 digits)
+  if (/^\d{3,5}(?:-\d{0,4})?$/.test(trimmed)) {
+    const zip5 = trimmed.slice(0, 5)
+    const knownZip = KNOWN_METRO_ZIPS[zip5]
+    if (trimmed.length === 5 || /^\d{5}-\d{4}$/.test(trimmed)) {
+      suggestions.push({
+        id: `zip-${zip5}`,
+        label: knownZip ? `${knownZip.city} (${zip5})` : `ZIP ${zip5}`,
+        sublabel: knownZip ? `${knownZip.state}, USA` : 'US Postal Code',
+        kind: 'zip',
+        query: zip5,
+      })
+      seenIds.add(`zip-${zip5}`)
     }
 
-    return (await response.json()) as NominatimPlace[]
-  })
-  const place = places.find(isCityLevelPlace)
-
-  if (!place) {
-    throw new Error('city not found')
-  }
-
-  return cityConfigFromNominatimPlace(place, region, city, 'custom')
-}
-
-export const fetchZipConfig = async (regionCode: string, zipCode: string): Promise<CityConfig> => {
-  const region = REGION_OPTIONS.find((item) => item.code === regionCode)
-  const normalizedZip = zipCode.trim()
-
-  if (!region || !region.supportsPostalCode || !isUsZipCode(normalizedZip)) {
-    throw new Error('zip required')
-  }
-
-  const searchParams = new URLSearchParams({
-    format: 'jsonv2',
-    limit: '1',
-    countrycodes: region.countryCode,
-    addressdetails: '1',
-    postalcode: normalizedZip,
-    state: region.name,
-  })
-  const cacheKey = `zip:${region.code}:${normalizedZip.toLowerCase()}`
-  const places = await cachedRequest<NominatimPlace[]>(cacheKey, async () => {
-    const response = await fetch(`https://nominatim.openstreetmap.org/search?${searchParams}`)
-
-    if (!response.ok) {
-      throw new Error(`Nominatim ${response.status}`)
+    for (const [zip, info] of Object.entries(KNOWN_METRO_ZIPS)) {
+      if (!zip.startsWith(trimmed) || seenIds.has(`zip-${zip}`)) continue
+      suggestions.push({
+        id: `zip-${zip}`,
+        label: `${info.city} (${zip})`,
+        sublabel: `${info.state}, USA`,
+        kind: 'zip',
+        query: zip,
+      })
+      seenIds.add(`zip-${zip}`)
+      if (suggestions.length >= 6) break
     }
 
-    return (await response.json()) as NominatimPlace[]
-  })
-  const place = places[0]
-
-  if (!place) {
-    throw new Error('zip not found')
+    return suggestions
   }
 
-  return cityConfigFromNominatimPlace(place, region, `ZIP ${normalizedZip}`, 'zip')
+  // 2. Match alias directly to a preset
+  const aliasId = CITY_ALIASES[lower]
+  if (aliasId) {
+    const preset = findCityById(aliasId)
+    if (preset) {
+      suggestions.push({
+        id: preset.id,
+        label: preset.city,
+        sublabel: preset.countryCode === 'us' ? `${preset.state}, USA` : 'Russia',
+        kind: 'preset',
+        cityConfig: preset,
+        query: preset.countryCode === 'us' ? `${preset.city}, ${preset.state}` : preset.city,
+      })
+      seenIds.add(preset.id)
+    }
+  }
+
+  // 3. Preset cities matching prefix or substring (English + aliases)
+  for (const city of CITY_OPTIONS) {
+    if (seenIds.has(city.id)) continue
+    const region = regionByCode.get(city.state.toUpperCase())
+    const haystack = [
+      city.city,
+      `${city.city}, ${city.state}`,
+      region?.name ?? '',
+      ...Object.entries(CITY_ALIASES)
+        .filter(([, id]) => id === city.id)
+        .map(([alias]) => alias),
+    ]
+      .join(' ')
+      .toLowerCase()
+
+    if (haystack.includes(lower)) {
+      suggestions.push({
+        id: city.id,
+        label: city.city,
+        sublabel: city.countryCode === 'us' ? `${city.state}, USA` : 'Russia',
+        kind: 'preset',
+        cityConfig: city,
+        query: city.countryCode === 'us' ? `${city.city}, ${city.state}` : city.city,
+      })
+      seenIds.add(city.id)
+    }
+  }
+
+  // 4. Cross-state / cross-region major cities
+  const startsWithMatches: SearchSuggestion[] = []
+  const includesMatches: SearchSuggestion[] = []
+
+  for (const [regionCode, cities] of Object.entries(MAJOR_CITIES_BY_REGION)) {
+    const region = regionByCode.get(regionCode)
+    if (!region) continue
+
+    for (const cityName of cities) {
+      const id = `city-${regionCode.toLowerCase()}-${slugifyFilePart(cityName)}`
+      const matchingPreset = CITY_OPTIONS.find(
+        (c) =>
+          c.state.toUpperCase() === regionCode &&
+          c.city.toLowerCase() === cityName.toLowerCase(),
+      )
+      if (matchingPreset && seenIds.has(matchingPreset.id)) continue
+      if (seenIds.has(id)) continue
+
+      const fullLabel = region.countryCode === 'us' ? `${cityName}, ${regionCode}` : cityName
+      const candidateLower = `${cityName} ${regionCode} ${region.name}`.toLowerCase()
+
+      if (cityName.toLowerCase().startsWith(lower) || fullLabel.toLowerCase().startsWith(lower)) {
+        startsWithMatches.push({
+          id,
+          label: cityName,
+          sublabel: region.countryCode === 'us' ? `${region.name}, USA` : 'Russia',
+          kind: 'city',
+          query: fullLabel,
+        })
+        seenIds.add(id)
+      } else if (candidateLower.includes(lower)) {
+        includesMatches.push({
+          id,
+          label: cityName,
+          sublabel: region.countryCode === 'us' ? `${region.name}, USA` : 'Russia',
+          kind: 'city',
+          query: fullLabel,
+        })
+        seenIds.add(id)
+      }
+    }
+  }
+
+  return [...suggestions, ...startsWithMatches, ...includesMatches].slice(0, 8)
 }
 
-export const buildRegionCityConfig = (baseCity: CityConfig, bounds: MapBounds): CityConfig => {
-  const center = centerForBounds(bounds)
-  const baseLabel = baseCity.city.startsWith('Region ')
-    ? baseCity.city.replace(/^Region\s+/, '')
-    : baseCity.city
-  const label = `Region ${titleCasePlaceName(baseLabel)}`
+type PhotonFeature = {
+  geometry?: { coordinates?: [number, number] }
+  properties?: {
+    name?: string
+    city?: string
+    town?: string
+    state?: string
+    countrycode?: string
+    postcode?: string
+    type?: string
+    extent?: [number, number, number, number]
+  }
+}
+
+const photonFeatureToNominatimPlace = (feature: PhotonFeature): NominatimPlace | null => {
+  const coords = feature.geometry?.coordinates
+  if (!coords || coords.length < 2) return null
+  const [lng, lat] = coords
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+  const props = feature.properties ?? {}
+  const ext = props.extent
+  const boundingbox: [string, string, string, string] | undefined =
+    ext && ext.length === 4 && ext.every(Number.isFinite)
+      ? [
+          String(Math.min(ext[1], ext[3])),
+          String(Math.max(ext[1], ext[3])),
+          String(Math.min(ext[0], ext[2])),
+          String(Math.max(ext[0], ext[2])),
+        ]
+      : undefined
 
   return {
-    id: `region-${baseCity.state}-${boundsCachePart(bounds)}`,
+    lat: String(lat),
+    lon: String(lng),
+    display_name: [props.name, props.city, props.state, props.countrycode]
+      .filter(Boolean)
+      .join(', '),
+    addresstype: props.type,
+    type: props.type,
+    address: {
+      city: props.city ?? (props.type === 'city' ? props.name : undefined),
+      town: props.town,
+      state: props.state,
+      country_code: props.countrycode?.toLowerCase(),
+      postcode: props.postcode,
+    },
+    boundingbox,
+  }
+}
+
+const fetchPhotonFallback = async (
+  query: string,
+  signal?: AbortSignal,
+): Promise<NominatimPlace[]> => {
+  const params = new URLSearchParams({ q: query, limit: '5' })
+  const response = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  if (!response.ok) {
+    return []
+  }
+  const data = (await response.json()) as { features?: PhotonFeature[] }
+  return (data.features ?? [])
+    .map(photonFeatureToNominatimPlace)
+    .filter((place): place is NominatimPlace => Boolean(place))
+}
+
+const fetchNominatim = async (
+  params: URLSearchParams,
+  cacheKey: string,
+  signal?: AbortSignal,
+  fallbackQuery?: string,
+): Promise<NominatimPlace[]> =>
+  cachedRequest<NominatimPlace[]>(cacheKey, async () => {
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+        {
+          headers: { Accept: 'application/json' },
+          signal,
+        },
+      )
+
+      if (response.ok) {
+        const results = (await response.json()) as NominatimPlace[]
+        if (results.length > 0) {
+          return results
+        }
+      }
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error
+      }
+    }
+
+    const q = fallbackQuery ?? params.get('q') ?? params.get('postalcode') ?? ''
+    return q ? fetchPhotonFallback(q, signal) : []
+  })
+
+const searchUsZip = async (zipInput: string, signal?: AbortSignal): Promise<CityConfig | null> => {
+  const zip5 = zipInput.trim().slice(0, 5)
+  const params = new URLSearchParams({
+    format: 'jsonv2',
+    limit: '3',
+    countrycodes: 'us',
+    addressdetails: '1',
+    postalcode: zip5,
+  })
+
+  try {
+    let places = await fetchNominatim(params, `zip-v2:${zip5}`, signal)
+
+    if (places.length === 0) {
+      const fallbackParams = new URLSearchParams({
+        format: 'jsonv2',
+        limit: '3',
+        countrycodes: 'us',
+        addressdetails: '1',
+        q: `${zip5}, United States`,
+      })
+      places = await fetchNominatim(fallbackParams, `zip-v2-q:${zip5}`, signal)
+    }
+
+    const place = places[0]
+    if (place) {
+      const locality =
+        place.address?.city ||
+        place.address?.town ||
+        place.address?.village ||
+        place.address?.suburb ||
+        KNOWN_METRO_ZIPS[zip5]?.city
+      const label = locality ? `${locality} (${zip5})` : `ZIP ${zip5}`
+      return cityConfigFromNominatimPlace(place, label, 'zip', true)
+    }
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error
+    }
+  }
+
+  // Offline / rate-limit fallback for Greater Boston ZIP codes
+  const known = KNOWN_METRO_ZIPS[zip5]
+  if (known) {
+    const center = { lat: known.lat, lng: known.lng }
+    const bounds = clampZipBounds(null, center)
+    const label = `${known.city} (${zip5})`
+    return {
+      id: `zip-ma-${zip5}`,
+      countryCode: 'us',
+      state: known.state,
+      city: label,
+      bounds,
+      center,
+      checkpoints: genericCityCheckpoints(known.city, bounds, center),
+      isCustomSelection: false,
+    }
+  }
+
+  return null
+}
+
+/**
+ * Unified omnibox location search:
+ * - Instant zero-network resolution for preset cities & EN/RU aliases
+ * - Cross-state US 5-digit ZIP code resolution (e.g. "02139" -> Cambridge (02139), MA)
+ * - Cross-state US & global city / neighborhood search via Nominatim
+ */
+export async function searchLocationQuery(
+  query: string,
+  signal?: AbortSignal,
+): Promise<CityConfig | null> {
+  const trimmed = query.trim()
+  if (!trimmed) {
+    return null
+  }
+
+  const normalized = trimmed.toLowerCase().replace(/\s+/g, ' ')
+
+  // 1. Instant preset & alias match
+  const aliasId = CITY_ALIASES[normalized]
+  if (aliasId) {
+    const preset = findCityById(aliasId)
+    if (preset) return preset
+  }
+
+  const directPreset = CITY_OPTIONS.find(
+    (city) =>
+      city.city.toLowerCase() === normalized ||
+      `${city.city.toLowerCase()}, ${city.state.toLowerCase()}` === normalized,
+  )
+  if (directPreset) {
+    return directPreset
+  }
+
+  // 2. US ZIP code (e.g. "02139", "02139-1234", or "ZIP 02139")
+  const zipMatch = trimmed.match(/^(?:zip\s*)?(\d{5})(?:-\d{4})?$/i)
+  if (zipMatch) {
+    return searchUsZip(zipMatch[1], signal)
+  }
+
+  // 3. Check if query contains a US state suffix ("Austin, TX" or "Seattle, Washington")
+  let searchQ = trimmed
+  let countrycodes: string | undefined
+  const commaParts = trimmed.split(',').map((part) => part.trim()).filter(Boolean)
+
+  if (commaParts.length === 2) {
+    const secondUpper = commaParts[1].toUpperCase()
+    const secondLower = commaParts[1].toLowerCase()
+    const matchedRegion = regionByCode.get(secondUpper) ?? regionByLowerName.get(secondLower)
+    if (matchedRegion) {
+      countrycodes = matchedRegion.countryCode
+      searchQ =
+        matchedRegion.countryCode === 'us'
+          ? `${commaParts[0]}, ${matchedRegion.name}, USA`
+          : `${commaParts[0]}, ${matchedRegion.countryName}`
+    }
+  }
+
+  const params = new URLSearchParams({
+    format: 'jsonv2',
+    limit: '5',
+    addressdetails: '1',
+    polygon_geojson: '1',
+    q: searchQ,
+  })
+  if (countrycodes) {
+    params.set('countrycodes', countrycodes)
+  }
+
+  const cacheKey = `geocode-v2:${countrycodes ?? 'any'}:${searchQ.toLowerCase()}`
+  const places = await fetchNominatim(params, cacheKey, signal)
+  if (signal?.aborted) {
+    return null
+  }
+
+  const chosen = places.find(isCityOrAreaPlace) ?? places[0]
+  if (!chosen) {
+    return null
+  }
+
+  const fallbackLabel = titleCasePlaceName(commaParts[0] || trimmed)
+  return cityConfigFromNominatimPlace(chosen, fallbackLabel, 'custom', false)
+}
+
+export function buildCustomRegionCity(baseCity: CityConfig, bounds: MapBounds): CityConfig {
+  const center = centerForBounds(bounds)
+  const baseLabel = baseCity.city.startsWith('Area ')
+    ? baseCity.city.replace(/^Area\s+/, '')
+    : baseCity.city.startsWith('Region ')
+      ? baseCity.city.replace(/^Region\s+/, '')
+      : baseCity.city
+  const label = `${titleCasePlaceName(baseLabel)} area`
+
+  return {
+    id: `region-${baseCity.state.toLowerCase()}-${boundsCachePart(bounds)}`,
     countryCode: baseCity.countryCode,
     state: baseCity.state,
     city: label,
     bounds,
     center,
     scoreCenter: baseCity.scoreCenter ?? baseCity.center,
-    checkpoints: genericCityCheckpoints(label, bounds, center),
+    checkpoints: genericCityCheckpoints(baseLabel, bounds, center),
+    isCustomSelection: true,
   }
 }
+
+export const buildRegionCityConfig = buildCustomRegionCity

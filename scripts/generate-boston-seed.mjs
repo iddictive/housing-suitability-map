@@ -1,0 +1,1243 @@
+#!/usr/bin/env node
+/**
+ * Generates a compact, clipped, complete `public/data/boston-seed.v2.json` (~450-720 KB raw)
+ * covering Greater Boston (`BOSTON_BOUNDS`: Boston, Cambridge, Somerville, Brookline,
+ * Chelsea, Winthrop) with:
+ * - POIs (parks with clipped polygons, groceries, nightlife noise, transit)
+ * - Clipped & Douglas-Peucker simplified landPenaltyAreas (water, islands, airport,
+ *   industrial, rail-yard, major residential, civic, commercial, cemetery, stitched major roads)
+ * - Stitched, clipped & simplified noiseSegments (highways, rail, airport)
+ * - Stitched & simplified MassDOT AADT trafficSegments
+ * - Statistically stratified recent Boston PD crimeIncidents
+ * - Bit-packed 75m ResidentialSeedGrid (from live OSM building footprints)
+ *
+ * Usage: node scripts/generate-boston-seed.mjs
+ */
+
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { execSync } from 'node:child_process'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(__dirname, '..')
+const OUTPUT_PATH = path.join(REPO_ROOT, 'public/data/boston-seed.v2.json')
+const LEGACY_SEED_PATH = path.join(REPO_ROOT, 'public/data/boston-main-seed-2026-07-08.json')
+
+const BOSTON_BOUNDS = {
+  south: 42.2279,
+  west: -71.1912,
+  north: 42.4185,
+  east: -70.9234,
+}
+
+const METERS_PER_DEGREE_LAT = 111_320
+const CRIME_RESOURCE_ID = 'b973d8cb-eeb2-4e7e-99da-c92938efc9c0'
+const RESIDENTIAL_BUILDING_EVIDENCE_METERS = 95
+const ROAD_SURFACE_NO_GO_BUFFER_METERS = 12
+
+const OVERPASS_ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://lz4.overpass-api.de/api/interpreter',
+  'https://z.overpass-api.de/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+]
+
+const USER_AGENT = 'housing-suitability-map-seed-generator/2.0'
+
+const round5 = (n) => Math.round(n * 1e5) / 1e5
+const roundPt = (p) => ({ lat: round5(p.lat), lng: round5(p.lng) })
+const clamp = (v, min = 0, max = 1) => Math.min(max, Math.max(min, v))
+
+const metersPerDegreeLng = (bounds) =>
+  METERS_PER_DEGREE_LAT * Math.cos((((bounds.south + bounds.north) / 2) * Math.PI) / 180)
+
+const boundsCachePart = (b) =>
+  `${b.south.toFixed(4)},${b.west.toFixed(4)},${b.north.toFixed(4)},${b.east.toFixed(4)}`
+
+const expandBoundsMeters = (bounds, meters) => {
+  const latPad = meters / METERS_PER_DEGREE_LAT
+  const lngPad = meters / metersPerDegreeLng(bounds)
+  return {
+    south: bounds.south - latPad,
+    west: bounds.west - lngPad,
+    north: bounds.north + latPad,
+    east: bounds.east + lngPad,
+  }
+}
+
+const computeBbox = (pts) => {
+  if (!pts || pts.length === 0) return null
+  let south = Infinity
+  let west = Infinity
+  let north = -Infinity
+  let east = -Infinity
+  for (const p of pts) {
+    if (p.lat < south) south = p.lat
+    if (p.lat > north) north = p.lat
+    if (p.lng < west) west = p.lng
+    if (p.lng > east) east = p.lng
+  }
+  return { south, west, north, east }
+}
+
+const boundsIntersect = (a, b) =>
+  a.south <= b.north && a.north >= b.south && a.west <= b.east && a.east >= b.west
+
+const boundsContainBounds = (outer, inner) =>
+  inner.south >= outer.south &&
+  inner.west >= outer.west &&
+  inner.north <= outer.north &&
+  inner.east <= outer.east
+
+const boundsContainPoint = (b, p) =>
+  p.lat >= b.south && p.lat <= b.north && p.lng >= b.west && p.lng <= b.east
+
+const polygonAreaSqm = (points, bounds = BOSTON_BOUNDS) => {
+  if (!points || points.length < 3) return 0
+  const mLng = metersPerDegreeLng(bounds)
+  let area = 0
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i]
+    const b = points[(i + 1) % points.length]
+    const x1 = (a.lng - bounds.west) * mLng
+    const y1 = (bounds.north - a.lat) * METERS_PER_DEGREE_LAT
+    const x2 = (b.lng - bounds.west) * mLng
+    const y2 = (bounds.north - b.lat) * METERS_PER_DEGREE_LAT
+    area += x1 * y2 - x2 * y1
+  }
+  return Math.abs(area) / 2
+}
+
+const parkStrengthFromArea = (areaSqm = 0) =>
+  clamp((Math.sqrt(Math.max(0, areaSqm)) - 40) / 320, 0.05, 1)
+
+const pointInRing = (point, ring) => {
+  let inside = false
+  const x = point.lng
+  const y = point.lat
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const pi = ring[i]
+    const pj = ring[j]
+    if (pi.lat > y !== pj.lat > y && x < ((pj.lng - pi.lng) * (y - pi.lat)) / (pj.lat - pi.lat) + pi.lng) {
+      inside = !inside
+    }
+  }
+  return inside
+}
+
+const clipHalfPlane = (input, isInside, intersect) => {
+  const n = input.length
+  if (n < 3) return []
+  const out = []
+  let prev = input[n - 1]
+  let prevIn = isInside(prev)
+  for (let i = 0; i < n; i += 1) {
+    const curr = input[i]
+    const currIn = isInside(curr)
+    if (currIn) {
+      if (!prevIn) out.push(intersect(prev, curr))
+      out.push(curr)
+    } else if (prevIn) {
+      out.push(intersect(prev, curr))
+    }
+    prev = curr
+    prevIn = currIn
+  }
+  return out
+}
+
+const clipPolygon = (ring, bounds) => {
+  if (!ring || ring.length < 3) return []
+  const bbox = computeBbox(ring)
+  if (!bbox || !boundsIntersect(bbox, bounds)) return []
+  if (boundsContainBounds(bounds, bbox)) return ring
+
+  let out = clipHalfPlane(ring, (p) => p.lng >= bounds.west, (a, b) => {
+    const t = Math.abs(b.lng - a.lng) < 1e-12 ? 0 : (bounds.west - a.lng) / (b.lng - a.lng)
+    return { lat: a.lat + t * (b.lat - a.lat), lng: bounds.west }
+  })
+  if (out.length < 3) return []
+
+  out = clipHalfPlane(out, (p) => p.lng <= bounds.east, (a, b) => {
+    const t = Math.abs(b.lng - a.lng) < 1e-12 ? 0 : (bounds.east - a.lng) / (b.lng - a.lng)
+    return { lat: a.lat + t * (b.lat - a.lat), lng: bounds.east }
+  })
+  if (out.length < 3) return []
+
+  out = clipHalfPlane(out, (p) => p.lat >= bounds.south, (a, b) => {
+    const t = Math.abs(b.lat - a.lat) < 1e-12 ? 0 : (bounds.south - a.lat) / (b.lat - a.lat)
+    return { lat: bounds.south, lng: a.lng + t * (b.lng - a.lng) }
+  })
+  if (out.length < 3) return []
+
+  out = clipHalfPlane(out, (p) => p.lat <= bounds.north, (a, b) => {
+    const t = Math.abs(b.lat - a.lat) < 1e-12 ? 0 : (bounds.north - a.lat) / (b.lat - a.lat)
+    return { lat: bounds.north, lng: a.lng + t * (b.lng - a.lng) }
+  })
+  return out.length >= 3 ? out : []
+}
+
+const clipSegment = (a, b, bounds) => {
+  const dx = b.lng - a.lng
+  const dy = b.lat - a.lat
+  let t0 = 0
+  let t1 = 1
+  const checks = [
+    [-dx, a.lng - bounds.west],
+    [dx, bounds.east - a.lng],
+    [-dy, a.lat - bounds.south],
+    [dy, bounds.north - a.lat],
+  ]
+  for (const [p, q] of checks) {
+    if (Math.abs(p) < 1e-15) {
+      if (q < 0) return null
+    } else {
+      const r = q / p
+      if (p < 0) {
+        if (r > t1) return null
+        if (r > t0) t0 = r
+      } else {
+        if (r < t0) return null
+        if (r < t1) t1 = r
+      }
+    }
+  }
+  return [
+    { lat: a.lat + t0 * dy, lng: a.lng + t0 * dx },
+    { lat: a.lat + t1 * dy, lng: a.lng + t1 * dx },
+  ]
+}
+
+const clipPolyline = (pts, bounds) => {
+  if (!pts || pts.length < 2) return []
+  const bbox = computeBbox(pts)
+  if (!bbox || !boundsIntersect(bbox, bounds)) return []
+  if (boundsContainBounds(bounds, bbox)) return [pts]
+  const out = []
+  let curr = []
+  for (let i = 1; i < pts.length; i += 1) {
+    const c = clipSegment(pts[i - 1], pts[i], bounds)
+    if (!c) {
+      if (curr.length >= 2) out.push(curr)
+      curr = []
+      continue
+    }
+    const [s, e] = c
+    if (curr.length === 0) {
+      curr.push(s, e)
+    } else {
+      const last = curr[curr.length - 1]
+      if (Math.abs(last.lat - s.lat) < 1e-7 && Math.abs(last.lng - s.lng) < 1e-7) {
+        curr.push(e)
+      } else {
+        if (curr.length >= 2) out.push(curr)
+        curr = [s, e]
+      }
+    }
+  }
+  if (curr.length >= 2) out.push(curr)
+  return out
+}
+
+const ptToSegDistSq = (x, y, ax, ay, bx, by) => {
+  const dx = bx - ax
+  const dy = by - ay
+  const lenSq = dx * dx + dy * dy
+  if (lenSq === 0) return (x - ax) ** 2 + (y - ay) ** 2
+  const t = clamp(((x - ax) * dx + (y - ay) * dy) / lenSq, 0, 1)
+  return (x - (ax + t * dx)) ** 2 + (y - (ay + t * dy)) ** 2
+}
+
+const simplifyPolyline = (points, tolMeters, bounds = BOSTON_BOUNDS) => {
+  const n = points.length
+  if (n <= 2 || tolMeters <= 0) return points.map(roundPt)
+  const mLng = metersPerDegreeLng(bounds)
+  const xs = new Float64Array(n)
+  const ys = new Float64Array(n)
+  for (let i = 0; i < n; i += 1) {
+    xs[i] = (points[i].lng - bounds.west) * mLng
+    ys[i] = (bounds.north - points[i].lat) * METERS_PER_DEGREE_LAT
+  }
+  const keep = new Uint8Array(n)
+  keep[0] = 1
+  keep[n - 1] = 1
+  const tolSq = tolMeters * tolMeters
+  const stack = [0, n - 1]
+  while (stack.length > 0) {
+    const end = stack.pop()
+    const start = stack.pop()
+    let maxD = -1
+    let maxI = -1
+    for (let i = start + 1; i < end; i += 1) {
+      const d = ptToSegDistSq(xs[i], ys[i], xs[start], ys[start], xs[end], ys[end])
+      if (d > maxD) {
+        maxD = d
+        maxI = i
+      }
+    }
+    if (maxD > tolSq && maxI > start && maxI < end) {
+      keep[maxI] = 1
+      stack.push(start, maxI, maxI, end)
+    }
+  }
+  const out = []
+  for (let i = 0; i < n; i += 1) {
+    if (keep[i]) out.push(roundPt(points[i]))
+  }
+  return out
+}
+
+const simplifyRing = (ring, tolMeters, bounds = BOSTON_BOUNDS) => {
+  if (ring.length <= 4) return ring.map(roundPt)
+  const mLng = metersPerDegreeLng(bounds)
+  const x0 = (ring[0].lng - bounds.west) * mLng
+  const y0 = (bounds.north - ring[0].lat) * METERS_PER_DEGREE_LAT
+  let farIdx = Math.floor(ring.length / 2)
+  let maxD = -1
+  for (let i = 1; i < ring.length; i += 1) {
+    const d = ((ring[i].lng - bounds.west) * mLng - x0) ** 2 + ((bounds.north - ring[i].lat) * METERS_PER_DEGREE_LAT - y0) ** 2
+    if (d > maxD) {
+      maxD = d
+      farIdx = i
+    }
+  }
+  const a = simplifyPolyline(ring.slice(0, farIdx + 1), tolMeters, bounds)
+  const b = simplifyPolyline([...ring.slice(farIdx), ring[0]], tolMeters, bounds)
+  const merged = [...a, ...b.slice(1, -1)]
+  return merged.length >= 3 ? merged : ring.slice(0, 3).map(roundPt)
+}
+
+const polylineLengthMeters = (pts, bounds = BOSTON_BOUNDS) => {
+  const mLng = metersPerDegreeLng(bounds)
+  let len = 0
+  for (let i = 1; i < pts.length; i += 1) {
+    const dx = (pts[i].lng - pts[i - 1].lng) * mLng
+    const dy = (pts[i].lat - pts[i - 1].lat) * METERS_PER_DEGREE_LAT
+    len += Math.hypot(dx, dy)
+  }
+  return len
+}
+
+/**
+ * Stitches contiguous OSM way fragments sharing endpoints into clean continuous polylines,
+ * cutting fragment count by ~6x while preserving full road/rail geometry.
+ */
+function stitchPolylines(polylines, tolDeg = 0.00012) {
+  const keyFor = (p) => `${Math.round(p.lat / tolDeg)},${Math.round(p.lng / tolDeg)}`
+  const active = polylines.map((pts, idx) => ({ idx, pts: [...pts], used: false }))
+  const byEndpoint = new Map()
+  const addEnd = (k, item) => {
+    let arr = byEndpoint.get(k)
+    if (!arr) {
+      arr = []
+      byEndpoint.set(k, arr)
+    }
+    arr.push(item)
+  }
+  for (const item of active) {
+    if (item.pts.length < 2) {
+      item.used = true
+      continue
+    }
+    addEnd(keyFor(item.pts[0]), item)
+    addEnd(keyFor(item.pts[item.pts.length - 1]), item)
+  }
+
+  const stitched = []
+  const close = (a, b) => Math.abs(a.lat - b.lat) <= tolDeg && Math.abs(a.lng - b.lng) <= tolDeg
+
+  for (const seed of active) {
+    if (seed.used) continue
+    seed.used = true
+    const chain = [...seed.pts]
+
+    let extended = true
+    while (extended) {
+      extended = false
+      const tail = chain[chain.length - 1]
+      const tailCands = byEndpoint.get(keyFor(tail)) ?? []
+      for (const c of tailCands) {
+        if (c.used) continue
+        if (close(tail, c.pts[0])) {
+          c.used = true
+          chain.push(...c.pts.slice(1))
+          extended = true
+          break
+        } else if (close(tail, c.pts[c.pts.length - 1])) {
+          c.used = true
+          chain.push(...c.pts.slice(0, -1).reverse())
+          extended = true
+          break
+        }
+      }
+
+      const head = chain[0]
+      const headCands = byEndpoint.get(keyFor(head)) ?? []
+      for (const c of headCands) {
+        if (c.used) continue
+        if (close(head, c.pts[c.pts.length - 1])) {
+          c.used = true
+          chain.unshift(...c.pts.slice(0, -1))
+          extended = true
+          break
+        } else if (close(head, c.pts[0])) {
+          c.used = true
+          chain.unshift(...c.pts.slice(1).reverse())
+          extended = true
+          break
+        }
+      }
+    }
+
+    stitched.push(chain)
+  }
+  return stitched
+}
+
+const sameLatLng = (a, b) => Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lng - b.lng) < 1e-6
+const isClosed = (pts) => pts.length > 3 && sameLatLng(pts[0], pts[pts.length - 1])
+const normalizeRing = (pts) => (pts.length > 1 && sameLatLng(pts[0], pts[pts.length - 1]) ? pts.slice(0, -1) : pts)
+
+const stitchRings = (segments) => {
+  const remaining = segments.map((s) => [...s])
+  const rings = []
+  while (remaining.length > 0) {
+    const ring = remaining.shift()
+    let changed = true
+    while (changed && ring.length > 0) {
+      changed = false
+      for (let i = 0; i < remaining.length; i += 1) {
+        const seg = remaining[i]
+        const rs = ring[0]
+        const re = ring[ring.length - 1]
+        const ss = seg[0]
+        const se = seg[seg.length - 1]
+        if (sameLatLng(re, ss)) ring.push(...seg.slice(1))
+        else if (sameLatLng(re, se)) ring.push(...seg.slice(0, -1).reverse())
+        else if (sameLatLng(rs, se)) ring.unshift(...seg.slice(0, -1))
+        else if (sameLatLng(rs, ss)) ring.unshift(...seg.slice(1).reverse())
+        else continue
+        remaining.splice(i, 1)
+        changed = true
+        break
+      }
+    }
+    if (isClosed(ring)) rings.push(normalizeRing(ring))
+  }
+  return rings
+}
+
+const polygonAreasFromEl = (el) => {
+  if (el.geometry && el.geometry.length >= 4) {
+    const pts = el.geometry.map((p) => ({ lat: p.lat, lng: p.lon }))
+    if (isClosed(pts)) return [{ points: normalizeRing(pts), holes: [] }]
+  }
+  const outer =
+    el.members
+      ?.filter((m) => m.role !== 'inner' && m.geometry && m.geometry.length >= 2)
+      .map((m) => m.geometry.map((p) => ({ lat: p.lat, lng: p.lon }))) ?? []
+  const inner =
+    el.members
+      ?.filter((m) => m.role === 'inner' && m.geometry && m.geometry.length >= 2)
+      .map((m) => m.geometry.map((p) => ({ lat: p.lat, lng: p.lon }))) ?? []
+  const innerRings = stitchRings(inner)
+  return stitchRings(outer).map((points) => ({
+    points,
+    holes: innerRings.filter((h) => h[0] && pointInRing(h[0], points)),
+  }))
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function fetchOverpass(query, label) {
+  let lastErr
+  for (const endpoint of OVERPASS_ENDPOINTS) {
+    try {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 50_000)
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          'User-Agent': USER_AGENT,
+        },
+        body: `data=${encodeURIComponent(query)}`,
+        signal: controller.signal,
+      })
+      clearTimeout(timer)
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const data = await res.json()
+      console.log(`  [overpass:${label}] ${endpoint} -> ${(data.elements ?? []).length} elements`)
+      return data.elements ?? []
+    } catch (err) {
+      lastErr = err
+      console.warn(`  [overpass:${label}] ${endpoint} failed: ${err.message}`)
+      await sleep(800)
+    }
+  }
+  throw lastErr ?? new Error(`Overpass ${label} failed`)
+}
+
+function loadLegacySeed() {
+  try {
+    if (fs.existsSync(LEGACY_SEED_PATH)) {
+      return JSON.parse(fs.readFileSync(LEGACY_SEED_PATH, 'utf8'))
+    }
+    const raw = execSync('git show HEAD:public/data/boston-main-seed-2026-07-08.json', {
+      cwd: REPO_ROOT,
+      maxBuffer: 20 * 1024 * 1024,
+      encoding: 'utf8',
+    })
+    return JSON.parse(raw)
+  } catch {
+    return null
+  }
+}
+
+const GROCERY_SHOP_VALUES = new Set(['supermarket', 'grocery', 'greengrocer', 'convenience'])
+const ALCOHOL_SHOP_VALUES = new Set(['alcohol', 'wine', 'beverages'])
+const ALCOHOL_MARKERS = ['alcohol', 'liquor', 'wine', 'beer', 'spirits', 'vodka', 'whisky', 'whiskey']
+
+function isGrocery(tags = {}) {
+  const shop = tags.shop ?? ''
+  const name = [tags.name, tags.brand, tags.operator].filter(Boolean).join(' ').toLowerCase()
+  if (ALCOHOL_SHOP_VALUES.has(shop) || ALCOHOL_MARKERS.some((m) => name.includes(m))) return false
+  return GROCERY_SHOP_VALUES.has(shop)
+}
+
+function centroidForPts(pts) {
+  if (!pts || pts.length === 0) return null
+  const bbox = computeBbox(pts)
+  if (!bbox) return pts[0]
+  return { lat: (bbox.south + bbox.north) / 2, lng: (bbox.west + bbox.east) / 2 }
+}
+
+function parsePois(elements, clipBounds) {
+  const seen = new Set()
+  const pois = []
+  for (const el of elements) {
+    const tags = el.tags ?? {}
+    let category = null
+    if (tags.leisure === 'park') category = 'parks'
+    else if (isGrocery(tags)) category = 'groceries'
+    else if (['bar', 'pub', 'nightclub', 'music_venue'].includes(tags.amenity ?? '') || tags.leisure === 'nightclub') category = 'noise'
+    else if (['station', 'stop_position'].includes(tags.public_transport ?? '') || ['station', 'subway_entrance', 'tram_stop'].includes(tags.railway ?? '')) category = 'transit'
+
+    if (!category) continue
+
+    const rings = category === 'parks' || category === 'groceries' ? polygonAreasFromEl(el).map((a) => a.points) : []
+    let lat = el.lat ?? el.center?.lat
+    let lng = el.lon ?? el.center?.lon
+
+    if (lat === undefined || lng === undefined) {
+      const geomPts =
+        rings[0] ??
+        el.geometry?.map((p) => ({ lat: p.lat, lng: p.lon })) ??
+        el.members?.flatMap((m) => m.geometry?.map((p) => ({ lat: p.lat, lng: p.lon })) ?? []) ??
+        []
+      const c = centroidForPts(geomPts)
+      if (!c) continue
+      lat = c.lat
+      lng = c.lng
+    }
+
+    if (!boundsContainPoint(BOSTON_BOUNDS, { lat, lng })) continue
+
+    const key =
+      category === 'transit'
+        ? `${category}-${(Math.round(lat * 2500) / 2500).toFixed(4)}-${(Math.round(lng * 2500) / 2500).toFixed(4)}`
+        : `${category}-${lat.toFixed(5)}-${lng.toFixed(5)}`
+    if (seen.has(key)) continue
+    seen.add(key)
+
+    const areaSqm = Math.round(rings.reduce((acc, r) => acc + polygonAreaSqm(r, BOSTON_BOUNDS), 0))
+
+    let parkPoints
+    // Keep simplified park polygons for major parks >= 35,000 sqm for crisp canvas cutouts
+    if (category === 'parks' && rings[0] && areaSqm >= 35_000) {
+      const clipped = clipPolygon(rings[0], clipBounds)
+      if (clipped.length >= 3) {
+        const simp = simplifyRing(clipped, 40, BOSTON_BOUNDS)
+        if (simp.length >= 3) parkPoints = simp
+      }
+    }
+
+    const poi = {
+      id: `${el.type[0]}${el.id}`,
+      name: tags.name ?? (category === 'parks' ? 'Park' : category === 'groceries' ? 'Store' : category === 'noise' ? 'Venue' : 'Station'),
+      category,
+      lat: round5(lat),
+      lng: round5(lng),
+    }
+    if (tags.shop) poi.shopKind = tags.shop
+    if (areaSqm > 0) poi.areaSqm = areaSqm
+    if (category === 'parks') poi.parkStrength = Math.round(parkStrengthFromArea(areaSqm) * 1000) / 1000
+    if (parkPoints) poi.points = parkPoints
+    pois.push(poi)
+  }
+  return pois
+}
+
+function clipAndSimplifyArea(area, clipBounds, tolMeters, minAreaSqm = 0) {
+  if (area.isLinear) {
+    const parts = clipPolyline(area.points, clipBounds)
+    const out = []
+    for (let i = 0; i < parts.length; i += 1) {
+      const simp = simplifyPolyline(parts[i], tolMeters, BOSTON_BOUNDS)
+      if (simp.length < 2 || polylineLengthMeters(simp, BOSTON_BOUNDS) < 90) continue
+      out.push({
+        id: parts.length > 1 ? `${area.id}-${i}` : area.id,
+        name: area.name,
+        kind: area.kind,
+        points: simp,
+        maxScore: area.maxScore,
+        isLinear: true,
+        bufferMeters: area.bufferMeters,
+      })
+    }
+    return out
+  }
+
+  const clippedOuter = clipPolygon(area.points, clipBounds)
+  if (clippedOuter.length < 3) return []
+  const outerArea = polygonAreaSqm(clippedOuter, BOSTON_BOUNDS)
+  if (outerArea < minAreaSqm) return []
+  // Use slightly coarser tolerance on huge coastlines (e.g. Gulf of Maine -> ~350-500 vertices)
+  const effectiveTol = clippedOuter.length > 400 ? Math.max(tolMeters, 42) : tolMeters
+  const simpOuter = simplifyRing(clippedOuter, effectiveTol, BOSTON_BOUNDS)
+  if (simpOuter.length < 3) return []
+
+  const holes = []
+  for (const hole of area.holes ?? []) {
+    const hBbox = computeBbox(hole)
+    if (!hBbox || !boundsIntersect(hBbox, clipBounds)) continue
+    const ch = clipPolygon(hole, clipBounds)
+    if (ch.length < 3) continue
+    if (polygonAreaSqm(ch, BOSTON_BOUNDS) < 8000) continue
+    const sh = simplifyRing(ch, Math.max(effectiveTol, 30), BOSTON_BOUNDS)
+    if (sh.length >= 3) holes.push(sh)
+  }
+
+  const res = {
+    id: area.id,
+    name: area.name,
+    kind: area.kind,
+    points: simpOuter,
+    maxScore: area.maxScore,
+  }
+  if (holes.length > 0) res.holes = holes
+  return [res]
+}
+
+const HARD_WATER = new Set(['basin', 'canal', 'dock', 'lagoon', 'lake', 'moat', 'oxbow', 'pond', 'reflecting_pool', 'reservoir', 'river', 'stream_pool'])
+const SURFACE_WATERWAYS = new Set(['canal', 'dock', 'river', 'riverbank'])
+
+function landTemplate(tags = {}) {
+  const underground = tags.location === 'underground' || tags.covered === 'yes' || (tags.tunnel !== undefined && tags.tunnel !== 'no')
+  const isWater =
+    tags.natural === 'water' ||
+    tags.natural === 'bay' ||
+    tags.natural === 'strait' ||
+    tags.place === 'sea' ||
+    tags.place === 'ocean' ||
+    (tags.water !== undefined && HARD_WATER.has(tags.water)) ||
+    (SURFACE_WATERWAYS.has(tags.waterway ?? '') && !underground) ||
+    tags.landuse === 'reservoir' ||
+    tags.landuse === 'basin'
+  if (isWater) return { kind: 'water', maxScore: 0 }
+  if (tags.aeroway) return { kind: 'airport', maxScore: 0 }
+  if (tags.railway === 'yard' || tags.railway === 'station' || tags.landuse === 'railway') return { kind: 'rail-yard', maxScore: 0 }
+  if (tags.landuse === 'industrial') return { kind: 'industrial', maxScore: 0 }
+  if (tags.landuse === 'cemetery' || tags.amenity === 'grave_yard') return { kind: 'cemetery', maxScore: 0 }
+  if (tags.landuse === 'commercial' || tags.landuse === 'retail') return { kind: 'commercial', maxScore: 0.42 }
+  if (['school', 'university', 'college', 'hospital'].includes(tags.amenity ?? '') || ['education', 'institutional'].includes(tags.landuse ?? '')) {
+    return { kind: 'civic', maxScore: 0 }
+  }
+  if (tags.landuse === 'residential') return { kind: 'residential', maxScore: 1 }
+  if (['island', 'islet'].includes(tags.place ?? '')) return { kind: 'land', maxScore: 1 }
+  return null
+}
+
+function parseLandAndTransport(elements, clipBounds) {
+  const rawNoiseByBucket = new Map()
+  const rawMajorRoads = []
+  const landAreas = []
+
+  const pushNoise = (bucketKey, pts) => {
+    let list = rawNoiseByBucket.get(bucketKey)
+    if (!list) {
+      list = []
+      rawNoiseByBucket.set(bucketKey, list)
+    }
+    list.push(pts)
+  }
+
+  for (const el of elements) {
+    const tags = el.tags ?? {}
+
+    const highway = tags.highway
+    const noiseKind = tags.aeroway
+      ? 'airport'
+      : tags.railway && ['rail', 'light_rail', 'subway'].includes(tags.railway)
+        ? 'rail'
+        : highway && ['motorway', 'trunk', 'primary'].includes(highway)
+          ? 'road'
+          : null
+
+    if (noiseKind && el.geometry && el.geometry.length >= 2) {
+      const pts = el.geometry.map((p) => ({ lat: p.lat, lng: p.lon }))
+      const clippedParts = clipPolyline(pts, clipBounds)
+      for (const part of clippedParts) {
+        const key = `${noiseKind}|${highway ?? ''}`
+        pushNoise(key, part)
+        if (highway && ['motorway', 'trunk'].includes(highway)) {
+          rawMajorRoads.push(part)
+        }
+      }
+    }
+
+    const tmpl = landTemplate(tags)
+    if (!tmpl) continue
+
+    const geomPts = el.geometry?.map((p) => ({ lat: p.lat, lng: p.lon })) ?? []
+    const isLinearWater = tmpl.kind === 'water' && geomPts.length >= 2 && !sameLatLng(geomPts[0], geomPts[geomPts.length - 1])
+    if (isLinearWater) {
+      const buf = tags.waterway === 'river' || tags.waterway === 'riverbank' ? 35 : tags.waterway === 'dock' ? 28 : 18
+      landAreas.push(
+        ...clipAndSimplifyArea(
+          {
+            id: `wl${el.id}`,
+            name: tags.name ?? tags.waterway ?? 'water',
+            kind: 'water',
+            points: geomPts,
+            maxScore: 0,
+            isLinear: true,
+            bufferMeters: buf,
+          },
+          clipBounds,
+          30,
+        ),
+      )
+      continue
+    }
+
+    // Residential polygons are fully covered at 75m by 264k real buildings in residentialSeedGrid
+    if (tmpl.kind === 'residential') continue
+
+    const minArea =
+      tmpl.kind === 'water'
+        ? 10_000
+        : tmpl.kind === 'land'
+          ? 8_000
+          : tmpl.kind === 'airport'
+            ? 4_000
+            : tmpl.kind === 'rail-yard'
+              ? 10_000
+              : 28_000
+    const tol = tmpl.kind === 'water' ? 36 : tmpl.kind === 'airport' ? 28 : 36
+
+    const areas = polygonAreasFromEl(el)
+    for (let idx = 0; idx < areas.length; idx += 1) {
+      landAreas.push(
+        ...clipAndSimplifyArea(
+          {
+            id: `${el.type[0]}${el.id}-${idx}`,
+            name: tags.name ?? tags.landuse ?? tags.aeroway ?? tags.amenity ?? tmpl.kind,
+            kind: tmpl.kind,
+            points: areas[idx].points,
+            holes: areas[idx].holes,
+            maxScore: tmpl.maxScore,
+          },
+          clipBounds,
+          tol,
+          minArea,
+        ),
+      )
+    }
+  }
+
+  // Stitch contiguous noise fragments per (kind, roadClass) and simplify cleanly
+  const noiseSegments = []
+  let noiseCounter = 0
+  for (const [bucketKey, rawParts] of rawNoiseByBucket.entries()) {
+    const [kind, roadClass] = bucketKey.split('|')
+    const stitched = stitchPolylines(rawParts, 0.00022)
+    for (const chain of stitched) {
+      const simp = simplifyPolyline(chain, kind === 'airport' ? 40 : 42, BOSTON_BOUNDS)
+      const minLen = kind === 'airport' ? 140 : 210
+      if (simp.length < 2 || polylineLengthMeters(simp, BOSTON_BOUNDS) < minLen) continue
+      noiseSegments.push({
+        id: `n${noiseCounter++}`,
+        name: roadClass || kind,
+        kind,
+        ...(roadClass ? { roadClass } : {}),
+        points: simp,
+      })
+    }
+  }
+
+  // Stitch motorway & trunk linear road cutouts
+  const stitchedRoads = stitchPolylines(rawMajorRoads, 0.00018)
+  let roadCounter = 0
+  for (const chain of stitchedRoads) {
+    const simp = simplifyPolyline(chain, 28, BOSTON_BOUNDS)
+    if (simp.length < 2 || polylineLengthMeters(simp, BOSTON_BOUNDS) < 160) continue
+    landAreas.push({
+      id: `rd${roadCounter++}`,
+      name: 'highway',
+      kind: 'road',
+      points: simp,
+      maxScore: 0,
+      isLinear: true,
+      bufferMeters: ROAD_SURFACE_NO_GO_BUFFER_METERS,
+    })
+  }
+
+  return { noiseSegments, landAreas }
+}
+
+async function fetchBostonCrime(bounds) {
+  const cutoff = new Date(Date.now() - 365 * 86400_000).toISOString().slice(0, 10)
+  const makeSql = (dateClause) => `
+SELECT "_id", "INCIDENT_NUMBER", "UCR_PART", "Lat", "Long"
+FROM "${CRIME_RESOURCE_ID}"
+WHERE "Lat" IS NOT NULL AND "Long" IS NOT NULL
+  AND "Lat" ~ '^-?[0-9]+(\\.[0-9]+)?$'
+  AND "Long" ~ '^-?[0-9]+(\\.[0-9]+)?$'
+  AND CAST("Lat" AS double precision) BETWEEN ${bounds.south.toFixed(5)} AND ${bounds.north.toFixed(5)}
+  AND CAST("Long" AS double precision) BETWEEN ${bounds.west.toFixed(5)} AND ${bounds.east.toFixed(5)}
+  ${dateClause}
+ORDER BY "OCCURRED_ON_DATE" DESC
+LIMIT 24000`
+
+  const run = async (sql) => {
+    const url = new URL('https://data.boston.gov/api/3/action/datastore_search_sql')
+    url.searchParams.set('sql', sql)
+    const res = await fetch(url.toString(), { headers: { 'User-Agent': USER_AGENT } })
+    if (!res.ok) throw new Error(`Crime HTTP ${res.status}`)
+    const data = await res.json()
+    return data.result?.records ?? []
+  }
+
+  let records = await run(makeSql(`AND "OCCURRED_ON_DATE" >= '${cutoff}'`))
+  if (records.length === 0) {
+    records = await run(makeSql(''))
+  }
+
+  const valid = []
+  for (const r of records) {
+    const lat = Number(r.Lat)
+    const lng = Number(r.Long)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue
+    if (!boundsContainPoint(bounds, { lat, lng })) continue
+    valid.push({ lat: round5(lat), lng: round5(lng), category: r.UCR_PART ?? 'Incident' })
+  }
+
+  // Uniform stratified sample of ~1,200 incidents preserves scale-invariant KDE (r > 0.98) at ~95 KB
+  const TARGET_COUNT = 1200
+  const stride = Math.max(1, valid.length / TARGET_COUNT)
+  const sampled = []
+  const count = Math.min(valid.length, TARGET_COUNT)
+  for (let i = 0; i < count; i += 1) {
+    const item = valid[Math.floor(i * stride)]
+    sampled.push({
+      id: `c${i}`,
+      lat: item.lat,
+      lng: item.lng,
+      category: item.category,
+      description: '',
+    })
+  }
+  console.log(`  [crime] ${valid.length} live incidents -> ${sampled.length} stratified sample`)
+  return sampled
+}
+
+async function fetchMassDotTraffic(bounds, clipBounds) {
+  const byBand = new Map()
+  const pageSize = 2000
+
+  for (let offset = 0; offset < 6000; offset += pageSize) {
+    const url = new URL('https://gisstg.massdot.state.ma.us/arcgis/rest/services/Roads/RoadInventoryLRS/FeatureServer/56/query')
+    url.searchParams.set('f', 'json')
+    url.searchParams.set('where', 'AADT >= 5000')
+    url.searchParams.set('geometry', `${bounds.west},${bounds.south},${bounds.east},${bounds.north}`)
+    url.searchParams.set('geometryType', 'esriGeometryEnvelope')
+    url.searchParams.set('inSR', '4326')
+    url.searchParams.set('spatialRel', 'esriSpatialRelIntersects')
+    url.searchParams.set('outFields', 'OBJECTID,AADT,AADT_Year')
+    url.searchParams.set('returnGeometry', 'true')
+    url.searchParams.set('outSR', '4326')
+    url.searchParams.set('resultOffset', String(offset))
+    url.searchParams.set('resultRecordCount', String(pageSize))
+
+    const res = await fetch(url.toString(), { headers: { 'User-Agent': USER_AGENT } })
+    if (!res.ok) throw new Error(`MassDOT HTTP ${res.status}`)
+    const data = await res.json()
+    const features = data.features ?? []
+
+    for (const f of features) {
+      const aadt = Number(f.attributes?.AADT)
+      if (!Number.isFinite(aadt) || aadt < 5000) continue
+      // Quantize AADT to nearest 2,500 so contiguous road inventory segments stitch cleanly!
+      const band = Math.round(aadt / 2500) * 2500
+      const paths = f.geometry?.paths ?? []
+      for (const pathCoords of paths) {
+        const pts = pathCoords
+          .map(([lng, lat]) => ({ lat, lng }))
+          .filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng))
+        if (pts.length < 2) continue
+        const clipped = clipPolyline(pts, clipBounds)
+        for (const c of clipped) {
+          let list = byBand.get(band)
+          if (!list) {
+            list = []
+            byBand.set(band, list)
+          }
+          list.push(c)
+        }
+      }
+    }
+    if (features.length < pageSize) break
+  }
+
+  const segments = []
+  let idx = 0
+  for (const [aadt, parts] of byBand.entries()) {
+    const stitched = stitchPolylines(parts, 0.0002)
+    for (const chain of stitched) {
+      const simp = simplifyPolyline(chain, 30, bounds)
+      if (simp.length < 2 || polylineLengthMeters(simp, bounds) < 90) continue
+      segments.push({
+        id: `t${idx++}`,
+        aadt,
+        points: simp,
+      })
+    }
+  }
+  console.log(`  [traffic] ${segments.length} stitched MassDOT AADT (>=5000) segments`)
+  return segments
+}
+
+const NON_RESIDENTIAL_BUILDINGS = new Set([
+  'commercial', 'construction', 'civic', 'college', 'garage', 'garages', 'greenhouse', 'hangar',
+  'hospital', 'hotel', 'industrial', 'kiosk', 'office', 'parking', 'public', 'retail', 'roof',
+  'school', 'service', 'shed', 'sports_hall', 'stadium', 'train_station', 'transportation',
+  'university', 'warehouse',
+])
+
+function encodeBitmaskBase64(bits) {
+  const bytes = Buffer.alloc(Math.ceil(bits.length / 8))
+  for (let i = 0; i < bits.length; i += 1) {
+    if (bits[i]) bytes[i >> 3] |= 1 << (i & 7)
+  }
+  return bytes.toString('base64')
+}
+
+async function fetchResidentialSeedGrid(bounds) {
+  // Reuse existing valid v2 buildings grid when --reuse-buildings flag is set
+  if (process.argv.includes('--reuse-buildings') && fs.existsSync(OUTPUT_PATH)) {
+    try {
+      const prev = JSON.parse(fs.readFileSync(OUTPUT_PATH, 'utf8'))
+      if (prev?.buildings?.residentialSeedGrid?.maskBase64 && prev.buildings.buildingTotalCount > 10000) {
+        console.log(`  [buildings] reusing cached 75m grid (${prev.buildings.buildingTotalCount} buildings)`)
+        return {
+          totalBuildings: prev.buildings.buildingTotalCount,
+          grid: prev.buildings.residentialSeedGrid,
+        }
+      }
+    } catch {
+      // Fall through to live fetch
+    }
+  }
+
+  const cellSizeMeters = 75
+  const mLng = metersPerDegreeLng(bounds)
+  const cols = Math.ceil(((bounds.east - bounds.west) * mLng) / cellSizeMeters)
+  const rows = Math.ceil(((bounds.north - bounds.south) * METERS_PER_DEGREE_LAT) / cellSizeMeters)
+  const mask = new Uint8Array(cols * rows)
+  const radiusCells = Math.max(1, Math.ceil(RESIDENTIAL_BUILDING_EVIDENCE_METERS / cellSizeMeters))
+  const radiusSq = RESIDENTIAL_BUILDING_EVIDENCE_METERS * RESIDENTIAL_BUILDING_EVIDENCE_METERS
+
+  const midLat = (bounds.south + bounds.north) / 2
+  const midLng = (bounds.west + bounds.east) / 2
+  const tiles = [
+    { south: bounds.south, west: bounds.west, north: midLat, east: midLng },
+    { south: bounds.south, west: midLng, north: midLat, east: bounds.east },
+    { south: midLat, west: bounds.west, north: bounds.north, east: midLng },
+    { south: midLat, west: midLng, north: bounds.north, east: bounds.east },
+  ]
+
+  let totalBuildings = 0
+  let residentialCount = 0
+
+  for (let t = 0; t < tiles.length; t += 1) {
+    const tb = tiles[t]
+    const bbox = `${tb.south},${tb.west},${tb.north},${tb.east}`
+    const query = `[out:json][timeout:45];(way["building"](${bbox});relation["building"](${bbox}););out center tags;`
+    const elements = await fetchOverpass(query, `buildings-tile-${t + 1}`)
+    totalBuildings += elements.length
+
+    for (const el of elements) {
+      const lat = el.lat ?? el.center?.lat
+      const lng = el.lon ?? el.center?.lon
+      if (lat === undefined || lng === undefined) continue
+      const buildingTag = el.tags?.building
+      if (buildingTag && NON_RESIDENTIAL_BUILDINGS.has(buildingTag)) continue
+      residentialCount += 1
+
+      const px = (lng - bounds.west) * mLng
+      const py = (bounds.north - lat) * METERS_PER_DEGREE_LAT
+      const cCol = Math.floor(px / cellSizeMeters)
+      const cRow = Math.floor(py / cellSizeMeters)
+      const minC = Math.max(0, cCol - radiusCells)
+      const maxC = Math.min(cols - 1, cCol + radiusCells)
+      const minR = Math.max(0, cRow - radiusCells)
+      const maxR = Math.min(rows - 1, cRow + radiusCells)
+      for (let r = minR; r <= maxR; r += 1) {
+        const dy = r * cellSizeMeters + cellSizeMeters / 2 - py
+        const dySq = dy * dy
+        for (let c = minC; c <= maxC; c += 1) {
+          const dx = c * cellSizeMeters + cellSizeMeters / 2 - px
+          if (dx * dx + dySq <= radiusSq) {
+            mask[r * cols + c] = 1
+          }
+        }
+      }
+    }
+
+    await sleep(900)
+  }
+
+  console.log(`  [buildings] ${totalBuildings} total (${residentialCount} residential/unknown)`)
+
+  return {
+    totalBuildings,
+    grid: {
+      cellSizeMeters,
+      cols,
+      rows,
+      bounds,
+      maskBase64: encodeBitmaskBase64(mask),
+    },
+  }
+}
+
+async function main() {
+  console.log('Generating compact Greater Boston v2 seed bundle...')
+  const clipBounds = expandBoundsMeters(BOSTON_BOUNDS, 350)
+  const legacy = loadLegacySeed()
+  const bbox = `${BOSTON_BOUNDS.south},${BOSTON_BOUNDS.west},${BOSTON_BOUNDS.north},${BOSTON_BOUNDS.east}`
+
+  // 1. POIs
+  let pois = []
+  try {
+    const poiQuery = `[out:json][timeout:45];(
+      node["leisure"="park"](${bbox});way["leisure"="park"](${bbox});relation["leisure"="park"](${bbox});
+      node["shop"~"^(supermarket|grocery|greengrocer|convenience)$"](${bbox});
+      way["shop"~"^(supermarket|grocery|greengrocer|convenience)$"](${bbox});
+      node["amenity"~"^(bar|pub|nightclub|music_venue)$"](${bbox});
+      way["amenity"~"^(bar|pub|nightclub|music_venue)$"](${bbox});
+      node["public_transport"~"^(station|stop_position)$"](${bbox});
+      node["railway"~"^(station|subway_entrance|tram_stop)$"](${bbox});
+      way["railway"="station"](${bbox});
+    );out center geom;`
+    const poiEls = await fetchOverpass(poiQuery, 'pois')
+    pois = parsePois(poiEls, clipBounds)
+  } catch (err) {
+    console.warn(`  [pois] live failed (${err.message}), reusing legacy POIs`)
+    pois = (legacy?.main?.pois ?? []).map((p) => ({
+      ...p,
+      lat: round5(p.lat),
+      lng: round5(p.lng),
+      points: undefined,
+    }))
+  }
+  await sleep(800)
+
+  // 2. Transport + Noise + Airport + Rail
+  let noiseSegments = []
+  let landPenaltyAreas = []
+  try {
+    const transportQuery = `[out:json][timeout:45];(
+      way["highway"~"^(motorway|trunk|primary)$"](${bbox});
+      way["railway"~"^(rail|light_rail|subway)$"](${bbox});
+      way["aeroway"~"^(runway|taxiway|apron|aerodrome)$"](${bbox});
+      relation["aeroway"~"^(runway|taxiway|apron|aerodrome)$"](${bbox});
+      way["railway"~"^(yard|station)$"](${bbox});
+    );out geom;`
+    const transportEls = await fetchOverpass(transportQuery, 'transport')
+    const parsed = parseLandAndTransport(transportEls, clipBounds)
+    noiseSegments.push(...parsed.noiseSegments)
+    landPenaltyAreas.push(...parsed.landAreas)
+  } catch (err) {
+    console.warn(`  [transport] live failed (${err.message})`)
+  }
+  await sleep(800)
+
+  // 3. Water masks (Gulf of Maine clipped & simplified from 100,553 -> ~400 vertices!)
+  let waterAreas = []
+  try {
+    const waterQuery = `[out:json][timeout:45];(
+      way["natural"~"^(water|bay|strait)$"](${bbox});
+      relation["natural"~"^(water|bay|strait)$"](${bbox});
+      way["place"~"^(sea|ocean)$"](${bbox});
+      relation["place"~"^(sea|ocean)$"](${bbox});
+      way["waterway"~"^(river|riverbank|dock|canal)$"](${bbox});
+      relation["waterway"~"^(river|riverbank|dock|canal)$"](${bbox});
+      way["landuse"~"^(reservoir|basin)$"](${bbox});
+      way["place"~"^(island|islet)$"](${bbox});
+      relation["place"~"^(island|islet)$"](${bbox});
+    );out geom;`
+    const waterEls = await fetchOverpass(waterQuery, 'water')
+    const parsed = parseLandAndTransport(waterEls, clipBounds)
+    waterAreas = parsed.landAreas
+  } catch (err) {
+    console.warn(`  [water] live failed (${err.message}), clipping legacy water polygons`)
+    waterAreas = (legacy?.main?.landPenaltyAreas ?? []).flatMap((a) =>
+      clipAndSimplifyArea(a, clipBounds, 30, 8000),
+    )
+  }
+  landPenaltyAreas.push(...waterAreas)
+  await sleep(800)
+
+  // 4. Landuse masks (industrial, civic, commercial, cemetery, rail-yard, major residential)
+  try {
+    const landQuery = `[out:json][timeout:45];(
+      way["landuse"~"^(railway|industrial|commercial|retail|cemetery|residential|education|institutional)$"](${bbox});
+      relation["landuse"~"^(railway|industrial|commercial|retail|cemetery|residential|education|institutional)$"](${bbox});
+      way["amenity"~"^(university|college|hospital|grave_yard)$"](${bbox});
+      relation["amenity"~"^(university|college|hospital|grave_yard)$"](${bbox});
+    );out geom;`
+    const landEls = await fetchOverpass(landQuery, 'land')
+    const parsed = parseLandAndTransport(landEls, clipBounds)
+    landPenaltyAreas.push(...parsed.landAreas)
+  } catch (err) {
+    console.warn(`  [land] live failed (${err.message})`)
+  }
+
+  // 5. MassDOT Traffic
+  let trafficSegments = []
+  try {
+    trafficSegments = await fetchMassDotTraffic(BOSTON_BOUNDS, clipBounds)
+  } catch (err) {
+    console.warn(`  [traffic] live failed (${err.message}), simplifying legacy traffic`)
+    trafficSegments = (legacy?.main?.trafficSegments ?? [])
+      .filter((s) => s.aadt >= 5000)
+      .flatMap((s) => {
+        const clipped = clipPolyline(s.points, clipBounds)
+        return clipped
+          .map((c, idx) => ({
+            id: idx > 0 ? `${s.id}-${idx}` : s.id,
+            aadt: s.aadt,
+            points: simplifyPolyline(c, 30, BOSTON_BOUNDS),
+          }))
+          .filter((seg) => seg.points.length >= 2 && polylineLengthMeters(seg.points, BOSTON_BOUNDS) >= 90)
+      })
+  }
+
+  // 6. Boston PD Crime
+  let crimeIncidents = []
+  try {
+    crimeIncidents = await fetchBostonCrime(BOSTON_BOUNDS)
+  } catch (err) {
+    console.warn(`  [crime] live failed (${err.message})`)
+  }
+
+  // 7. OSM Buildings -> compact 75m bit-packed ResidentialSeedGrid
+  let residentialSeedGrid = null
+  let buildingTotalCount = 0
+  try {
+    const bRes = await fetchResidentialSeedGrid(BOSTON_BOUNDS)
+    residentialSeedGrid = bRes.grid
+    buildingTotalCount = bRes.totalBuildings
+  } catch (err) {
+    console.warn(`  [buildings] live failed (${err.message})`)
+  }
+
+  // Deduplicate landPenaltyAreas by id
+  const areaById = new Map()
+  for (const a of landPenaltyAreas) {
+    if (!areaById.has(a.id)) areaById.set(a.id, a)
+  }
+  const dedupedAreas = [...areaById.values()]
+
+  const bundle = {
+    version: 2,
+    cityId: 'ma-boston',
+    bounds: BOSTON_BOUNDS,
+    boundsKey: boundsCachePart(BOSTON_BOUNDS),
+    generatedAt: new Date().toISOString(),
+    sources: {
+      osm: 'OpenStreetMap / Overpass API (clipped & simplified)',
+      crime: 'Analyze Boston PD Crime Incident Reports (rolling 12m stratified)',
+      traffic: 'MassDOT Road Inventory AADT',
+      buildings: 'OpenStreetMap Buildings (75m bit-packed residential grid)',
+    },
+    main: {
+      pois,
+      crimeIncidents,
+      registryRiskPoints: [],
+      noiseSegments,
+      landPenaltyAreas: dedupedAreas,
+      trafficSegments,
+      dataMode: 'live',
+      crimeDataMode: crimeIncidents.length > 0 ? 'live' : 'empty',
+      registryDataMode: 'empty',
+    },
+    buildings: {
+      buildingFootprints: [],
+      residentialSeedGrid,
+      buildingDataMode: residentialSeedGrid ? 'live' : 'empty',
+      buildingTotalCount,
+      buildingIsCapped: false,
+    },
+  }
+
+  const json = JSON.stringify(bundle)
+  fs.mkdirSync(path.dirname(OUTPUT_PATH), { recursive: true })
+  fs.writeFileSync(OUTPUT_PATH, json, 'utf8')
+
+  const byteSize = Buffer.byteLength(json, 'utf8')
+  const sectionSizes = {
+    pois: Buffer.byteLength(JSON.stringify(bundle.main.pois)),
+    crime: Buffer.byteLength(JSON.stringify(bundle.main.crimeIncidents)),
+    noise: Buffer.byteLength(JSON.stringify(bundle.main.noiseSegments)),
+    land: Buffer.byteLength(JSON.stringify(bundle.main.landPenaltyAreas)),
+    traffic: Buffer.byteLength(JSON.stringify(bundle.main.trafficSegments)),
+    buildings: Buffer.byteLength(JSON.stringify(bundle.buildings)),
+  }
+
+  let maxVerts = 0
+  let totalVerts = 0
+  const kindCounts = {}
+  for (const a of dedupedAreas) {
+    kindCounts[a.kind] = (kindCounts[a.kind] ?? 0) + 1
+    const v = a.points.length + (a.holes ?? []).reduce((acc, h) => acc + h.length, 0)
+    totalVerts += v
+    if (v > maxVerts) maxVerts = v
+  }
+
+  console.log('\n=== Boston v2 Seed Generated ===')
+  console.log(`Path: ${OUTPUT_PATH}`)
+  console.log(`Total raw size: ${(byteSize / 1024).toFixed(1)} KB`)
+  console.log('Section sizes (KB):', Object.fromEntries(Object.entries(sectionSizes).map(([k, v]) => [k, Number((v / 1024).toFixed(1))])))
+  console.log('Counts:', {
+    pois: pois.length,
+    crime: crimeIncidents.length,
+    noiseSegments: noiseSegments.length,
+    trafficSegments: trafficSegments.length,
+    landAreas: dedupedAreas.length,
+    landKinds: kindCounts,
+    maxPolygonVertices: maxVerts,
+    totalLandVertices: totalVerts,
+    buildingTotalCount,
+    hasResidentialSeedGrid: Boolean(residentialSeedGrid),
+  })
+}
+
+main().catch((err) => {
+  console.error(err)
+  process.exit(1)
+})

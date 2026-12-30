@@ -1,0 +1,735 @@
+import type {
+  AppLanguage,
+  BasemapStyle,
+  CityConfig,
+  CriterionId,
+  DataOrigin,
+  EvaluationProfileId,
+  FactorBreakdown,
+  FactorLevel,
+  LatLng,
+  LayerMode,
+  LoadStageId,
+  LoadStageStatus,
+  MapControlsProps,
+  PoiCategory,
+  PointAnalysis,
+  ScoreBandId,
+  ThemeMode,
+} from './types'
+
+export type AppCopy = {
+  appTitle: string
+  search: {
+    placeholder: string
+    ariaLabel: string
+    clear: string
+    searching: string
+    presetsHeading: string
+    suggestionsHeading: string
+    zipHint: string
+    notFound: string
+    searchError: string
+    filtersToggleShow: string
+    filtersToggleHide: string
+  }
+  layers: Record<LayerMode, string>
+  layersAriaLabel: string
+  drawer: {
+    title: string
+    profile: string
+    reset: string
+    criteria: string
+    topAreas: string
+    strong: string
+    growth: string
+    noAreas: string
+    advanced: string
+    gridResolution: string
+    heatmapOverlay: string
+    opacity: string
+    showPois: string
+    drawArea: string
+    cancelDraw: string
+    clearArea: string
+    dataSources: string
+    sourcesInfo: string
+    refreshData: string
+    refreshing: string
+    updatedAt: string
+    customAreaActive: string
+  }
+  inspector: {
+    title: string
+    pin: string
+    unpin: string
+    exportJson: string
+    close: string
+    score: string
+    risk: string
+    confidence: string
+    strongest: string
+    weakest: string
+    factors: string
+    pinnedSites: string
+    removePin: string
+    selectPointPrompt: string
+    waterVerdict: string
+    excludedVerdict: string
+    verdicts: {
+      strong: string
+      balanced: string
+      caution: string
+      unsuitable: string
+    }
+    exportedToast: string
+  }
+  mobile: {
+    tabPoint: string
+    tabFilters: string
+    dragHandle: string
+    expandSheet: string
+    collapseSheet: string
+  }
+  status: {
+    updatingLive: string
+    calculating: string
+    fallbackNotice: string
+    liveUnavailable: string
+    drawHint: string
+    retry: string
+    dismiss: string
+  }
+  criteria: Record<CriterionId | 'land', string>
+  profiles: Record<EvaluationProfileId, string>
+  categories: Record<PoiCategory, string>
+  scoreBands: Record<ScoreBandId, string>
+  dataOrigins: Record<DataOrigin, string>
+  stageNames: Record<LoadStageId, string>
+  stageStatuses: Record<LoadStageStatus, string>
+  factorLevels: Record<FactorLevel, string>
+  genericSources: {
+    traffic: string
+    road: string
+    rail: string
+    airport: string
+    nightlife: string
+    center: string
+  }
+  units: {
+    meters: string
+    kilometers: string
+    noData: string
+    nearby: string
+  }
+  legend: {
+    titles: Record<LayerMode, string>
+    low: string
+    mid: string
+    high: string
+  }
+  mapTooltips: {
+    zoomIn: string
+    zoomOut: string
+    recenter: string
+    darkTheme: string
+    lightTheme: string
+    switchLanguage: string
+    osmBasemap: string
+    cleanBasemap: string
+    drawArea: string
+    clearArea: string
+  }
+}
+
+const COPY: Record<AppLanguage, AppCopy> = {
+  en: {
+    appTitle: 'Housing Suitability Map',
+    search: {
+      placeholder: 'City, area, or ZIP',
+      ariaLabel: 'Search city, neighborhood, or ZIP code',
+      clear: 'Clear search',
+      searching: 'Searching location',
+      presetsHeading: 'Featured cities',
+      suggestionsHeading: 'Suggestions',
+      zipHint: 'US ZIP code',
+      notFound: 'Location not found',
+      searchError: 'Search service unavailable',
+      filtersToggleShow: 'Open settings',
+      filtersToggleHide: 'Close settings',
+    },
+    layers: {
+      suitability: 'Score',
+      risk: 'Risk',
+      opportunity: 'Potential',
+    },
+    layersAriaLabel: 'Map overlay layer',
+    drawer: {
+      title: 'Map settings',
+      profile: 'Profile',
+      reset: 'Reset',
+      criteria: 'Criteria',
+      topAreas: 'Top areas',
+      strong: 'Strong',
+      growth: 'Growth',
+      noAreas: 'No ranked areas yet',
+      advanced: 'Map & advanced',
+      gridResolution: 'Grid resolution',
+      heatmapOverlay: 'Suitability overlay',
+      opacity: 'Opacity',
+      showPois: 'Show places',
+      drawArea: 'Draw area',
+      cancelDraw: 'Cancel draw',
+      clearArea: 'Clear area',
+      dataSources: 'Data sources',
+      sourcesInfo: 'Source details',
+      refreshData: 'Refresh live data',
+      refreshing: 'Refreshing...',
+      updatedAt: 'Updated',
+      customAreaActive: 'Custom area',
+    },
+    inspector: {
+      title: 'Point inspector',
+      pin: 'Pin location',
+      unpin: 'Remove pin',
+      exportJson: 'Export JSON',
+      close: 'Close inspector',
+      score: 'Score',
+      risk: 'Risk',
+      confidence: 'Confidence',
+      strongest: 'Strongest',
+      weakest: 'Weakest',
+      factors: 'Factors',
+      pinnedSites: 'Pinned places',
+      removePin: 'Remove pin',
+      selectPointPrompt: 'Select any point on the map to inspect',
+      waterVerdict: 'Water area',
+      excludedVerdict: 'Non-residential zone',
+      verdicts: {
+        strong: 'Strong residential fit',
+        balanced: 'Balanced trade-offs',
+        caution: 'Elevated noise or risk',
+        unsuitable: 'Poor residential fit',
+      },
+      exportedToast: 'Point report exported',
+    },
+    mobile: {
+      tabPoint: 'Point',
+      tabFilters: 'Filters',
+      dragHandle: 'Resize panel',
+      expandSheet: 'Expand details',
+      collapseSheet: 'Collapse details',
+    },
+    status: {
+      updatingLive: 'Updating live data...',
+      calculating: 'Calculating map...',
+      fallbackNotice: 'Live layer unavailable, showing cached data',
+      liveUnavailable: 'Some live sources could not be reached',
+      drawHint: 'Drag on the map to select a custom area',
+      retry: 'Retry',
+      dismiss: 'Dismiss',
+    },
+    criteria: {
+      parks: 'Parks',
+      groceries: 'Groceries',
+      noise: 'Noise',
+      transit: 'Transit',
+      center: 'Center',
+      crime: 'Crime',
+      registry: 'Registry',
+      land: 'Land use',
+    },
+    profiles: {
+      balanced: 'Balanced',
+      quiet: 'Quiet',
+      carfree: 'Car-free',
+      family: 'Family',
+    },
+    categories: {
+      parks: 'Parks',
+      groceries: 'Groceries',
+      noise: 'Noise',
+      transit: 'Transit',
+    },
+    scoreBands: {
+      'non-residential': 'Non-residential',
+      critical: 'Critical',
+      'very-poor': 'Very poor',
+      poor: 'Poor',
+      'below-average': 'Below average',
+      average: 'Average',
+      good: 'Good',
+      'very-good': 'Very good',
+      excellent: 'Excellent',
+      top: 'Top',
+    },
+    dataOrigins: {
+      seed: 'Built-in metro seed',
+      cache: 'Local cache',
+      live: 'Live sources',
+      fallback: 'Fallback baseline',
+    },
+    stageNames: {
+      osm: 'OpenStreetMap',
+      crime: 'Crime incidents',
+      registry: 'Registry records',
+      noise: 'Noise corridors',
+      traffic: 'Traffic volume',
+      buildings: 'Building footprints',
+    },
+    stageStatuses: {
+      idle: 'Standby',
+      loading: 'Updating',
+      cached: 'Cached',
+      live: 'Live',
+      empty: 'Unavailable',
+      partial: 'Partial',
+      error: 'Unavailable',
+    },
+    factorLevels: {
+      low: 'Below average',
+      moderate: 'Near average',
+      high: 'Above average',
+      water: 'Water',
+      road: 'Roadway',
+      'no-go': 'Non-residential',
+      excluded: 'Excluded',
+      residential: 'Residential',
+      land: 'Open land',
+      unknown: 'No data',
+    },
+    genericSources: {
+      traffic: 'Traffic',
+      road: 'Major road',
+      rail: 'Rail line',
+      airport: 'Airport',
+      nightlife: 'Nightlife',
+      center: 'to center',
+    },
+    units: {
+      meters: 'm',
+      kilometers: 'km',
+      noData: 'No data',
+      nearby: 'nearby',
+    },
+    legend: {
+      titles: {
+        suitability: 'Suitability',
+        risk: 'Risk',
+        opportunity: 'Potential',
+      },
+      low: '0',
+      mid: '50',
+      high: '100',
+    },
+    mapTooltips: {
+      zoomIn: 'Zoom in',
+      zoomOut: 'Zoom out',
+      recenter: 'Recenter map',
+      darkTheme: 'Switch to dark theme',
+      lightTheme: 'Switch to light theme',
+      switchLanguage: 'Switch to Russian',
+      osmBasemap: 'Switch to OpenStreetMap tiles',
+      cleanBasemap: 'Switch to clean basemap',
+      drawArea: 'Draw custom area',
+      clearArea: 'Clear custom area',
+    },
+  },
+  ru: {
+    appTitle: 'Карта пригодности жилья',
+    search: {
+      placeholder: 'Город, район или индекс',
+      ariaLabel: 'Поиск города, района или индекса',
+      clear: 'Очистить поиск',
+      searching: 'Поиск локации',
+      presetsHeading: 'Города',
+      suggestionsHeading: 'Варианты',
+      zipHint: 'Индекс США',
+      notFound: 'Локация не найдена',
+      searchError: 'Сервис поиска недоступен',
+      filtersToggleShow: 'Открыть настройки',
+      filtersToggleHide: 'Закрыть настройки',
+    },
+    layers: {
+      suitability: 'Оценка',
+      risk: 'Риск',
+      opportunity: 'Потенциал',
+    },
+    layersAriaLabel: 'Слой карты',
+    drawer: {
+      title: 'Настройки карты',
+      profile: 'Профиль',
+      reset: 'Сброс',
+      criteria: 'Критерии',
+      topAreas: 'Лучшие районы',
+      strong: 'Сильные',
+      growth: 'Рост',
+      noAreas: 'Районы еще не рассчитаны',
+      advanced: 'Карта и сетка',
+      gridResolution: 'Шаг сетки',
+      heatmapOverlay: 'Тепловой слой',
+      opacity: 'Прозрачность',
+      showPois: 'Показать объекты',
+      drawArea: 'Выбрать область',
+      cancelDraw: 'Отмена',
+      clearArea: 'Сбросить область',
+      dataSources: 'Источники данных',
+      sourcesInfo: 'О данных',
+      refreshData: 'Обновить live-данные',
+      refreshing: 'Обновление...',
+      updatedAt: 'Обновлено',
+      customAreaActive: 'Своя область',
+    },
+    inspector: {
+      title: 'Инспектор точки',
+      pin: 'Закрепить место',
+      unpin: 'Убрать из закрепленных',
+      exportJson: 'Экспорт JSON',
+      close: 'Закрыть инспектор',
+      score: 'Оценка',
+      risk: 'Риск',
+      confidence: 'Точность',
+      strongest: 'Сильная сторона',
+      weakest: 'Слабая сторона',
+      factors: 'Факторы',
+      pinnedSites: 'Закрепленные места',
+      removePin: 'Убрать место',
+      selectPointPrompt: 'Нажмите на любую точку карты для оценки',
+      waterVerdict: 'Водная поверхность',
+      excludedVerdict: 'Нежилая зона',
+      verdicts: {
+        strong: 'Сильный жилой вариант',
+        balanced: 'Сбалансированный вариант',
+        caution: 'Повышенный шум или риск',
+        unsuitable: 'Низкая пригодность',
+      },
+      exportedToast: 'Отчет по точке сохранен',
+    },
+    mobile: {
+      tabPoint: 'Точка',
+      tabFilters: 'Фильтры',
+      dragHandle: 'Изменить высоту панели',
+      expandSheet: 'Развернуть детали',
+      collapseSheet: 'Свернуть детали',
+    },
+    status: {
+      updatingLive: 'Обновление данных...',
+      calculating: 'Расчет карты...',
+      fallbackNotice: 'Live-слой недоступен, показан кэш',
+      liveUnavailable: 'Часть источников недоступна',
+      drawHint: 'Проведите по карте, чтобы выделить область',
+      retry: 'Повторить',
+      dismiss: 'Закрыть',
+    },
+    criteria: {
+      parks: 'Парки',
+      groceries: 'Продукты',
+      noise: 'Шум',
+      transit: 'Транспорт',
+      center: 'Центр',
+      crime: 'Криминал',
+      registry: 'Реестр',
+      land: 'Тип земли',
+    },
+    profiles: {
+      balanced: 'Баланс',
+      quiet: 'Тихий',
+      carfree: 'Без машины',
+      family: 'Семья',
+    },
+    categories: {
+      parks: 'Парки',
+      groceries: 'Продукты',
+      noise: 'Шум',
+      transit: 'Транспорт',
+    },
+    scoreBands: {
+      'non-residential': 'Нежилое',
+      critical: 'Критично',
+      'very-poor': 'Очень плохо',
+      poor: 'Плохо',
+      'below-average': 'Ниже среднего',
+      average: 'Средне',
+      good: 'Хорошо',
+      'very-good': 'Очень хорошо',
+      excellent: 'Отлично',
+      top: 'Топ',
+    },
+    dataOrigins: {
+      seed: 'Встроенная база',
+      cache: 'Локальный кэш',
+      live: 'Актуальные данные',
+      fallback: 'Резервный слой',
+    },
+    stageNames: {
+      osm: 'OpenStreetMap',
+      crime: 'Инциденты',
+      registry: 'Реестр риска',
+      noise: 'Источники шума',
+      traffic: 'Трафик дорог',
+      buildings: 'Контуры зданий',
+    },
+    stageStatuses: {
+      idle: 'Ожидание',
+      loading: 'Загрузка',
+      cached: 'Кэш',
+      live: 'Онлайн',
+      empty: 'Нет данных',
+      partial: 'Частично',
+      error: 'Недоступно',
+    },
+    factorLevels: {
+      low: 'Ниже среднего',
+      moderate: 'Около среднего',
+      high: 'Выше среднего',
+      water: 'Вода',
+      road: 'Дорога',
+      'no-go': 'Нежилая зона',
+      excluded: 'Исключено',
+      residential: 'Жилая зона',
+      land: 'Земля',
+      unknown: 'Нет данных',
+    },
+    genericSources: {
+      traffic: 'Трафик',
+      road: 'Магистраль',
+      rail: 'Ж/д линия',
+      airport: 'Аэропорт',
+      nightlife: 'Ночная зона',
+      center: 'до центра',
+    },
+    units: {
+      meters: 'м',
+      kilometers: 'км',
+      noData: 'Нет данных',
+      nearby: 'рядом',
+    },
+    legend: {
+      titles: {
+        suitability: 'Пригодность',
+        risk: 'Риск',
+        opportunity: 'Потенциал',
+      },
+      low: '0',
+      mid: '50',
+      high: '100',
+    },
+    mapTooltips: {
+      zoomIn: 'Приблизить',
+      zoomOut: 'Отдалить',
+      recenter: 'Центрировать карту',
+      darkTheme: 'Темная тема',
+      lightTheme: 'Светлая тема',
+      switchLanguage: 'Switch to English',
+      osmBasemap: 'Карта OpenStreetMap',
+      cleanBasemap: 'Чистая подложка',
+      drawArea: 'Выбрать область',
+      clearArea: 'Сбросить область',
+    },
+  },
+}
+
+export function getCopy(lang: AppLanguage): AppCopy {
+  return COPY[lang]
+}
+
+export function formatDistance(meters: number, lang: AppLanguage): string {
+  const safeMeters = Math.max(0, meters)
+  const units = COPY[lang].units
+  if (safeMeters < 1000) {
+    return `${Math.round(safeMeters)} ${units.meters}`
+  }
+  const km = safeMeters / 1000
+  const formatted = km >= 10 ? km.toFixed(0) : km.toFixed(1)
+  return `${formatted} ${units.kilometers}`
+}
+
+export function formatGridMeters(meters: number, lang: AppLanguage): string {
+  return lang === 'ru' ? `${meters} м` : `${meters}m`
+}
+
+export function formatCoords(point: LatLng): string {
+  return `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`
+}
+
+export function formatBandLabel(bandId: ScoreBandId, lang: AppLanguage): string {
+  return COPY[lang].scoreBands[bandId]
+}
+
+export function formatVerdict(analysis: PointAnalysis, lang: AppLanguage): string {
+  const copy = COPY[lang].inspector
+  if (analysis.isWater) {
+    return copy.waterVerdict
+  }
+  if (analysis.isExcluded) {
+    return copy.excludedVerdict
+  }
+  return copy.verdicts[analysis.verdictTone]
+}
+
+export function formatCriterionLabel(id: CriterionId | 'land', lang: AppLanguage): string {
+  return COPY[lang].criteria[id]
+}
+
+export function formatProfileLabel(id: EvaluationProfileId, lang: AppLanguage): string {
+  return COPY[lang].profiles[id]
+}
+
+export function formatDataOrigin(origin: DataOrigin, lang: AppLanguage): string {
+  return COPY[lang].dataOrigins[origin]
+}
+
+export function formatStageStatus(status: LoadStageStatus, lang: AppLanguage): string {
+  return COPY[lang].stageStatuses[status]
+}
+
+export function formatCityDisplay(city: CityConfig): string {
+  if (city.countryCode === 'us' && city.state) {
+    return `${city.city}, ${city.state}`
+  }
+  return city.city
+}
+
+function localizeGenericSourceName(name: string, lang: AppLanguage): string {
+  const normalized = name.trim().toLowerCase()
+  const sources = COPY[lang].genericSources
+  if (normalized === 'traffic' || normalized === 'heavy traffic') return sources.traffic
+  if (normalized === 'road' || normalized === 'major road') return sources.road
+  if (normalized === 'rail' || normalized === 'railway') return sources.rail
+  if (normalized === 'airport') return sources.airport
+  if (normalized === 'nightlife') return sources.nightlife
+  return name.trim()
+}
+
+/**
+ * Formats factor metrics strictly from structured `FactorBreakdown.metrics`
+ * so EN always renders `m`/`km` and RU always renders `м`/`км` cleanly.
+ */
+export function formatFactorDetail(factor: FactorBreakdown, lang: AppLanguage): string {
+  const copy = COPY[lang]
+  const { metrics, id } = factor
+
+  if (!metrics.hasData) {
+    return copy.units.noData
+  }
+
+  if (id === 'land') {
+    const level = metrics.level ?? 'unknown'
+    return copy.factorLevels[level]
+  }
+
+  if (id === 'crime' || id === 'registry') {
+    const levelText = metrics.level ? copy.factorLevels[metrics.level] : null
+    const count = metrics.nearbyCount
+    if (levelText && typeof count === 'number') {
+      return `${levelText}, ${count}`
+    }
+    if (levelText) {
+      return levelText
+    }
+    if (typeof count === 'number') {
+      return `${count} ${copy.units.nearby}`
+    }
+    return copy.units.noData
+  }
+
+  if (id === 'center') {
+    if (typeof metrics.distanceMeters === 'number') {
+      return `${formatDistance(metrics.distanceMeters, lang)} ${copy.genericSources.center}`
+    }
+    return copy.units.noData
+  }
+
+  if (id === 'noise') {
+    const primaryDist =
+      typeof metrics.distanceMeters === 'number' ? formatDistance(metrics.distanceMeters, lang) : null
+    const secondaryDist =
+      typeof metrics.secondaryDistanceMeters === 'number'
+        ? formatDistance(metrics.secondaryDistanceMeters, lang)
+        : null
+    const sourceName = metrics.nearestName
+      ? localizeGenericSourceName(metrics.nearestName, lang)
+      : null
+
+    if (sourceName && primaryDist) {
+      return `${sourceName}, ${primaryDist}`
+    }
+    if (primaryDist) {
+      return `${copy.genericSources.traffic}, ${primaryDist}`
+    }
+    if (secondaryDist) {
+      return `${copy.genericSources.nightlife}, ${secondaryDist}`
+    }
+    if (metrics.level) {
+      return copy.factorLevels[metrics.level]
+    }
+    return copy.units.noData
+  }
+
+  // Amenities: parks, groceries, transit
+  const distText =
+    typeof metrics.distanceMeters === 'number' ? formatDistance(metrics.distanceMeters, lang) : null
+  const placeName = metrics.nearestName?.trim()
+
+  if (placeName && distText) {
+    return `${placeName}, ${distText}`
+  }
+  if (distText) {
+    return distText
+  }
+  if (typeof metrics.nearbyCount === 'number') {
+    return `${metrics.nearbyCount} ${copy.units.nearby}`
+  }
+  return copy.units.noData
+}
+
+export function getCategoryLabels(lang: AppLanguage): Record<PoiCategory, string> {
+  return COPY[lang].categories
+}
+
+export function getLegendLabels(
+  mode: LayerMode,
+  lang: AppLanguage,
+): MapControlsProps['legendLabels'] {
+  const legend = COPY[lang].legend
+  return {
+    title: legend.titles[mode],
+    low: legend.low,
+    mid: legend.mid,
+    high: legend.high,
+  }
+}
+
+export function getMapControlTooltips(
+  lang: AppLanguage,
+  theme: ThemeMode,
+  basemap: BasemapStyle,
+): MapControlsProps['tooltips'] {
+  const t = COPY[lang].mapTooltips
+  return {
+    zoomIn: t.zoomIn,
+    zoomOut: t.zoomOut,
+    recenter: t.recenter,
+    toggleTheme: theme === 'light' ? t.darkTheme : t.lightTheme,
+    toggleLanguage: t.switchLanguage,
+    toggleBasemap: basemap === 'clean' ? t.osmBasemap : t.cleanBasemap,
+    drawArea: t.drawArea,
+    clearArea: t.clearArea,
+  }
+}
+
+export function formatShortTimestamp(iso: string | null, lang: AppLanguage): string | null {
+  if (!iso) return null
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return null
+  try {
+    return new Intl.DateTimeFormat(lang === 'ru' ? 'ru-RU' : 'en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date)
+  } catch {
+    return null
+  }
+}
