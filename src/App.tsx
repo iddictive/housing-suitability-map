@@ -1225,16 +1225,16 @@ export default function App() {
     onRemoveSavedSite: handleRemoveSavedSite,
   }
 
-  // Dynamic sheet peek offset CSS variables so MapControls never collide with mobile sheet
+  // Dynamic sheet peek offset CSS variables so MapControls never collide with sleek 84px mobile peek
   const sheetPeekOffset = isMobile
     ? isSearchFocused
       ? '12px'
-      : 'calc(92px + env(safe-area-inset-bottom))'
+      : 'calc(84px + env(safe-area-inset-bottom))'
     : '0px'
   const mobileBottomFloor = isMobile
     ? isSearchFocused
       ? '12px'
-      : 'calc(92px + env(safe-area-inset-bottom))'
+      : 'calc(84px + env(safe-area-inset-bottom))'
     : '0px'
 
   // Single non-shifting toast slot (user feedback OR data fallback/error)
@@ -1377,6 +1377,7 @@ export default function App() {
           onChangeDetent={setSheetDetent}
           onChangeTab={setMobileSheetTab}
           onTogglePin={handleTogglePin}
+          onToggleFilters={handleToggleMobileFilters}
           pointContent={
             <PointInspectorBody {...inspectorProps} showHeader={false} hideHeroSummary />
           }

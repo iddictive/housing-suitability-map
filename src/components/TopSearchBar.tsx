@@ -260,20 +260,7 @@ export function TopSearchBar({
   if (isMobile) {
     return (
       <header ref={containerRef} className="top-command-mobile">
-        <div className="top-mobile-bar">
-          {searchOmnibox}
-          <button
-            type="button"
-            className={`icon-toggle-btn mobile-filters-btn${isDrawerOpen ? ' is-active' : ''}`}
-            aria-label={
-              isDrawerOpen ? copy.search.filtersToggleHide : copy.search.filtersToggleShow
-            }
-            aria-expanded={isDrawerOpen}
-            onClick={onToggleDrawer}
-          >
-            <SlidersHorizontal size={18} />
-          </button>
-        </div>
+        <div className="top-mobile-bar">{searchOmnibox}</div>
 
         {!isDropdownOpen && (
           <div className="top-mobile-pill-strip">
