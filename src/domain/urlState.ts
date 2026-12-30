@@ -1,5 +1,5 @@
 import { DEFAULT_CELL_SIZE_METERS, RESOLUTION_OPTIONS } from './config'
-import type { AppLanguage, LayerMode, ThemeMode, UrlAppState } from './types'
+import type { AppLanguage, LayerMode, ScoreScaleMode, ThemeMode, UrlAppState } from './types'
 
 const VALID_LAYERS = new Set<LayerMode>(['suitability', 'risk', 'opportunity'])
 const VALID_PROFILES = new Set<string>(['balanced', 'quiet', 'carfree', 'family', 'custom'])
@@ -67,6 +67,11 @@ export function parseUrlState(search?: string): UrlAppState {
     state.theme = theme as ThemeMode
   }
 
+  const scale = params.get('scale')
+  if (scale === 'relative' || scale === 'absolute') {
+    state.scale = scale as ScoreScaleMode
+  }
+
   return state
 }
 
@@ -109,8 +114,12 @@ export function serializeUrlState(state: UrlAppState): string {
     params.set('lang', state.lang)
   }
 
-  if (state.theme && state.theme !== 'light') {
+  if (state.theme && state.theme !== 'dark') {
     params.set('theme', state.theme)
+  }
+
+  if (state.scale && state.scale !== 'relative') {
+    params.set('scale', state.scale)
   }
 
   const str = params.toString()

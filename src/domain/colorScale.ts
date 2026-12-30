@@ -6,34 +6,34 @@ type Oklab = readonly [L: number, a: number, b: number]
 const LUT_SIZE = 256
 
 /**
- * Modern cartographic ramps (no neon rainbow):
- * - suitability: terracotta-coral (#c94a3c) -> warm amber (#e2a93b) -> sage-emerald (#1f9d68)
- * - risk:        pale neutral -> warm amber (#e5922e) -> crimson (#b91c1c)
- * - opportunity: pale slate -> teal (#0d9488) -> deep emerald-teal (#0f766e)
+ * Editorial cartographic ramps tuned for Dark Gray Canvas default and Light Gray Canvas:
+ * - suitability: luminous coral (#dc5842) -> golden amber (#ecb844) -> sage-emerald (#2ab87c)
+ * - risk:        cool neutral -> warm amber (#ee9430) -> clear crimson (#c62428)
+ * - opportunity: pale slate -> seafoam -> luminous teal (#14ae9e) -> deep emerald-teal (#0e8a80)
  */
 const SUITABILITY_STOPS: readonly RgbStop[] = [
-  [0.0, 178, 54, 44],
-  [0.15, 201, 74, 60],
-  [0.33, 220, 126, 58],
-  [0.5, 226, 169, 59],
-  [0.67, 128, 181, 95],
-  [0.85, 31, 157, 104],
-  [1.0, 19, 124, 91],
+  [0.0, 204, 66, 58],
+  [0.16, 220, 88, 66],
+  [0.34, 235, 138, 62],
+  [0.5, 236, 184, 68],
+  [0.68, 118, 198, 110],
+  [0.85, 42, 184, 124],
+  [1.0, 20, 154, 108],
 ]
 
 const RISK_STOPS: readonly RgbStop[] = [
-  [0.0, 216, 212, 200],
-  [0.26, 230, 189, 122],
-  [0.52, 229, 146, 46],
-  [0.78, 206, 68, 38],
-  [1.0, 185, 28, 28],
+  [0.0, 198, 196, 190],
+  [0.26, 234, 190, 118],
+  [0.52, 238, 148, 48],
+  [0.78, 220, 74, 48],
+  [1.0, 198, 36, 40],
 ]
 
 const OPPORTUNITY_STOPS: readonly RgbStop[] = [
-  [0.0, 203, 213, 225],
-  [0.28, 118, 198, 192],
-  [0.62, 13, 148, 136],
-  [1.0, 15, 118, 110],
+  [0.0, 188, 200, 214],
+  [0.28, 106, 202, 194],
+  [0.62, 20, 174, 158],
+  [1.0, 14, 138, 128],
 ]
 
 function clamp01(value: number): number {
@@ -168,14 +168,14 @@ export function cssColorForScore(score0to100: number): string {
 
 export function getLayerGradientCss(mode: LayerMode, theme: ThemeMode): string {
   const samplePoints = [0, 0.16, 0.33, 0.5, 0.67, 0.84, 1]
-  const darkBase: readonly [number, number, number] = [34, 34, 34]
+  const darkBase: readonly [number, number, number] = [24, 27, 34]
 
   const cssStops = samplePoints.map((t) => {
     let rgb = colorForLayerValue(mode, t)
 
     if (theme === 'dark' && mode !== 'suitability' && t < 0.36) {
-      // Match the softer translucent low-end appearance over CARTO Dark Matter
-      const blendAmount = (1 - t / 0.36) * 0.62
+      // Match the softer translucent low-end appearance over Esri Dark Gray Canvas
+      const blendAmount = (1 - t / 0.36) * 0.68
       rgb = blendRgb(rgb, darkBase, blendAmount)
     }
 

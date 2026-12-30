@@ -162,18 +162,29 @@ export const parkStrengthFromArea = (areaSqm = 0): number => {
   return clamp((edgeEquivalent - 40) / 320, 0.05, 1)
 }
 
+/** Geographic bounding box of Massachusetts (used to gate MassDOT queries strictly by bounds). */
+const MASSACHUSETTS_BOUNDS: MapBounds = {
+  south: 41.23,
+  west: -73.51,
+  north: 42.89,
+  east: -69.92,
+}
+
 export const canServeFromBostonSeed = (bounds: MapBounds): boolean =>
   boundsContainBounds(BOSTON_BOUNDS, bounds, 0.0025)
 
-export const supportsBostonCrimeData = (city: CityConfig, bounds: MapBounds): boolean =>
-  city.id === 'ma-boston' ||
-  (city.countryCode === 'us' && city.state === 'MA' && boundsIntersect(bounds, BOSTON_BOUNDS))
+export const supportsBostonCrimeData = (_city: CityConfig, bounds: MapBounds): boolean =>
+  boundsIntersect(bounds, BOSTON_BOUNDS)
 
-export const supportsMassDotTrafficData = (city: CityConfig): boolean =>
-  city.countryCode === 'us' && city.state === 'MA'
+export const supportsMassDotTrafficData = (
+  city: CityConfig,
+  bounds: MapBounds = city.dataBounds ?? city.bounds,
+): boolean => boundsIntersect(bounds, MASSACHUSETTS_BOUNDS)
 
-export const supportsLocalRegistryRiskData = (city: CityConfig): boolean =>
-  city.countryCode === 'us'
+export const supportsLocalRegistryRiskData = (
+  city: CityConfig,
+  bounds: MapBounds = city.dataBounds ?? city.bounds,
+): boolean => city.countryCode === 'us' || boundsIntersect(bounds, MASSACHUSETTS_BOUNDS)
 
 export const loadBostonSeedV2 = async (signal?: AbortSignal): Promise<SeedBundleV2 | null> => {
   if (signal?.aborted) {

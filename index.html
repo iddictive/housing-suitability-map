@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
@@ -9,8 +9,8 @@
       name="description"
       content="Compare neighborhoods and addresses using an interactive suitability map across parks, groceries, transit, noise, center access, and safety signals."
     />
-    <meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#101010" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#ecebe7" media="(prefers-color-scheme: light)" />
     <link rel="canonical" href="https://iddictive.github.io/housing-suitability-map/" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -23,7 +23,7 @@
         try {
           var p = new URLSearchParams(window.location.search).get('theme')
           var saved = window.localStorage.getItem('hsm-theme')
-          var theme = p === 'dark' || p === 'light' ? p : saved === 'dark' || saved === 'light' ? saved : 'light'
+          var theme = p === 'light' || p === 'dark' ? p : saved === 'light' || saved === 'dark' ? saved : 'dark'
           document.documentElement.dataset.theme = theme
         } catch (_) {}
       })()

@@ -15,7 +15,9 @@ import {
 } from './config'
 import {
   boundsContainBounds,
+  boundsContainPoint,
   boundsIntersect,
+  centerForBounds,
   clamp,
   clipPolygonToBounds,
   clipPolylineToBounds,
@@ -58,9 +60,12 @@ import type {
   PoiCategory,
   PointAnalysis,
   PointDataItem,
+  PointSnapInfo,
+  PointSnapReason,
   ProjectedPoi,
   ResidentialSeedGrid,
   ScoreBandId,
+  ScoreScaleMode,
   ScoringClientResult,
   SpatialFactorField,
   VerdictTone,
@@ -883,6 +888,9 @@ const computeOpportunity = (
   )
 }
 
+const MAX_SNAP_RADIUS_METERS = 1_500
+const MIN_HABITABLE_COVERAGE = 0.12
+
 const toScore100 = (value: number): number => Math.round(clamp(value) * 100)
 
 const bandForScore = (score01: number): { id: ScoreBandId; label: string } => {
@@ -1206,6 +1214,93 @@ const computeCoverageMask = (
 }
 
 /**
+ * Derives a local downtown anchor from the weighted density peak of loaded amenities
+ * inside `bounds` (used for custom drawn regions or cities without an in-bounds preset center).
+ */
+const deriveAmenityDensityCenter = (
+  poisByCategory: Record<PoiCategory, Poi[]>,
+  bounds: MapBounds,
+  metersPerDegreeLng: number,
+  fallbackCenter: LatLng,
+): LatLng => {
+  type WeightedPoi = { x: number; y: number; weight: number; lat: number; lng: number }
+  const weighted: WeightedPoi[] = []
+  const weights: Record<PoiCategory, number> = {
+    transit: 2.4,
+    groceries: 2.2,
+    noise: 1.4,
+    parks: 0.6,
+  }
+
+  const categories: PoiCategory[] = ['groceries', 'transit', 'noise', 'parks']
+  for (let c = 0; c < categories.length; c += 1) {
+    const cat = categories[c]
+    const list = poisByCategory[cat]
+    const w = weights[cat]
+    for (let i = 0; i < list.length; i += 1) {
+      const poi = list[i]
+      if (!boundsContainPoint(bounds, poi)) continue
+      weighted.push({
+        x: (poi.lng - bounds.west) * metersPerDegreeLng,
+        y: (bounds.north - poi.lat) * METERS_PER_DEGREE_LAT,
+        weight: w,
+        lat: poi.lat,
+        lng: poi.lng,
+      })
+    }
+  }
+
+  if (weighted.length < 3) {
+    return fallbackCenter
+  }
+
+  // Cap candidate count cleanly for huge metros if ever called there
+  const step = Math.max(1, Math.floor(weighted.length / 260))
+  const radius = 550
+  const twoSigmaSq = 2 * 320 * 320
+  let bestScore = -1
+  let bestIdx = 0
+
+  for (let i = 0; i < weighted.length; i += step) {
+    const a = weighted[i]
+    let density = 0
+    for (let j = 0; j < weighted.length; j += 1) {
+      const b = weighted[j]
+      const dx = a.x - b.x
+      const dy = a.y - b.y
+      const dSq = dx * dx + dy * dy
+      if (dSq <= radius * radius) {
+        density += b.weight * Math.exp(-dSq / twoSigmaSq)
+      }
+    }
+    if (density > bestScore) {
+      bestScore = density
+      bestIdx = i
+    }
+  }
+
+  const peak = weighted[bestIdx]
+  // Local weighted centroid around the density peak for smooth stability
+  let sumW = 0
+  let sumLat = 0
+  let sumLng = 0
+  for (let j = 0; j < weighted.length; j += 1) {
+    const b = weighted[j]
+    const dx = peak.x - b.x
+    const dy = peak.y - b.y
+    const dSq = dx * dx + dy * dy
+    if (dSq <= radius * radius) {
+      const w = b.weight * Math.exp(-dSq / twoSigmaSq)
+      sumW += w
+      sumLat += b.lat * w
+      sumLng += b.lng * w
+    }
+  }
+
+  return sumW > 0 ? { lat: sumLat / sumW, lng: sumLng / sumW } : fallbackCenter
+}
+
+/**
  * Stateful scoring engine (instantiated inside Web Worker and main-thread fallback).
  * Separates spatial factor field construction (~60-120ms) from weight mixing (~2-5ms)
  * and sub-millisecond single-point analysis sharing one exact mathematical source of truth.
@@ -1237,6 +1332,7 @@ export class ScoringEngine {
 
   private lastMinScore = 0
   private lastMaxScore = 1
+  private lastScaleMode: ScoreScaleMode = 'relative'
   private lastHasMeaningfulEvidence = false
   private lastCriteria: Criterion[] = INITIAL_CRITERIA
   private lastScores: Float32Array | null = null
@@ -1280,7 +1376,17 @@ export class ScoringEngine {
     })
 
     const landPenaltyAreas = clipAndPrepareLandAreas(payload.landPenaltyAreas, bounds)
-    const scoringCenter = city.scoreCenter ?? city.center
+    const presetCenter = city.scoreCenter ?? city.center
+    const shouldDeriveLocalCenter =
+      Boolean(city.isCustomSelection) || !boundsContainPoint(bounds, presetCenter)
+    const scoringCenter = shouldDeriveLocalCenter
+      ? deriveAmenityDensityCenter(
+          poisByCategory,
+          bounds,
+          metersPerDegreeLng,
+          centerForBounds(bounds),
+        )
+      : presetCenter
     this.scoringCenterMeters = project(scoringCenter)
     this.city = city
     this.bounds = bounds
@@ -1998,14 +2104,18 @@ export class ScoringEngine {
       hasRegistryData,
     }
 
-    const mixed = this.mixField(criteria, city.checkpoints)
+    const mixed = this.mixField(criteria, city.checkpoints, payload.scaleMode ?? 'relative')
     return {
       ...mixed,
       computeMs: Math.round((performance.now() - startMs) * 10) / 10,
     }
   }
 
-  mixField(criteria: Criterion[], checkpoints: CityCheckpoint[]): ScoringClientResult {
+  mixField(
+    criteria: Criterion[],
+    checkpoints: CityCheckpoint[],
+    scaleMode: ScoreScaleMode = this.lastScaleMode,
+  ): ScoringClientResult {
     const startMs = performance.now()
     const sf = this.spatialField
     if (!sf) {
@@ -2073,10 +2183,31 @@ export class ScoringEngine {
       }
     }
 
-    // City-wide normalization (consistent across all zoom levels & pans)
-    const range = maxHabitable - minHabitable
+    // Robust percentile normalization (p5..p95) for 'relative' mode so single downtown
+    // outliers never squash 90% of a smaller town into red; raw rubric for 'absolute' mode.
+    let normLow = minHabitable
+    let normHigh = maxHabitable
+    if (habitableCellCount > 10) {
+      const habitableVals = new Float32Array(habitableCellCount)
+      let cursor = 0
+      for (let i = 0; i < cellCount; i += 1) {
+        if (eligibleMask[i] === 1) {
+          habitableVals[cursor++] = rawScores[i]
+        }
+      }
+      habitableVals.sort()
+      const p5 = habitableVals[Math.floor((habitableCellCount - 1) * 0.05)]
+      const p95 = habitableVals[Math.floor((habitableCellCount - 1) * 0.95)]
+      if (p95 - p5 >= 0.02) {
+        normLow = p5
+        normHigh = p95
+      }
+    }
+
+    const range = normHigh - normLow
     const canNormalize =
       hasMeaningfulEvidence && Number.isFinite(range) && range > 0.001 && habitableCellCount > 0
+    const useRelative = scaleMode === 'relative' && canNormalize
     let scoreTotal = 0
 
     const noiseArr = sf.factorScores.noise
@@ -2088,9 +2219,9 @@ export class ScoringEngine {
     for (let i = 0; i < cellCount; i += 1) {
       const isHabitable = eligibleMask[i] === 1
       const normalized =
-        isHabitable && canNormalize
-          ? clamp((rawScores[i] - minHabitable) / range)
-          : rawScores[i]
+        isHabitable && useRelative
+          ? clamp((rawScores[i] - normLow) / range)
+          : clamp(rawScores[i])
 
       const finalScore = isHabitable
         ? normalized
@@ -2125,8 +2256,9 @@ export class ScoringEngine {
     // Pre-compute masked Gaussian-smoothed suitability scores so Canvas2D upload is sub-2ms
     const smoothedScores = maskedSeparableGaussianBlur(scores, eligibleMask, sf.cols, sf.rows, 2, 1.25)
 
-    this.lastMinScore = canNormalize ? minHabitable : 0
-    this.lastMaxScore = canNormalize ? maxHabitable : 1
+    this.lastMinScore = canNormalize ? normLow : 0
+    this.lastMaxScore = canNormalize ? normHigh : 1
+    this.lastScaleMode = scaleMode
     this.lastHasMeaningfulEvidence = canNormalize
     this.lastCriteria = criteria
     this.lastScores = scores
@@ -2134,6 +2266,7 @@ export class ScoringEngine {
     this.lastOpportunityScores = opportunityScores
 
     const field: MixedSuitabilityField = {
+      scaleMode,
       cellSizeMeters: sf.cellSizeMeters,
       cols: sf.cols,
       rows: sf.rows,
@@ -2338,7 +2471,264 @@ export class ScoringEngine {
     })
   }
 
-  analyzePoint(point: LatLng, criteria: Criterion[], dataCoverage: number): PointAnalysis {
+  private isHabitableProjectedPoint(x: number, y: number): boolean {
+    const sf = this.spatialField
+    if (!sf) return false
+    const col = Math.floor(x / sf.cellSizeMeters)
+    const row = Math.floor(y / sf.cellSizeMeters)
+    if (col < 0 || col >= sf.cols || row < 0 || row >= sf.rows) {
+      return false
+    }
+
+    const idx = row * sf.cols + col
+    if (
+      sf.cityBoundaryMaskByCell[idx] !== 1 ||
+      sf.coverageMask[idx] < MIN_HABITABLE_COVERAGE ||
+      sf.waterMaskByCell[idx] === 1 ||
+      sf.roadMaskByCell[idx] === 1 ||
+      sf.noGoMaskByCell[idx] === 1 ||
+      sf.overlayExclusionMaskByCell[idx] === 1 ||
+      sf.landScoreCapByCell[idx] <= 0
+    ) {
+      return false
+    }
+
+    if (sf.hasResidentialEvidence && sf.residentialCandidateMaskByCell[idx] !== 1) {
+      return false
+    }
+
+    if (this.boundaryAreasProjected.length > 0) {
+      const inside = this.boundaryAreasProjected.some(
+        (area) =>
+          pointInPolygon(x, y, area.points) &&
+          !area.holes.some((h) => pointInPolygon(x, y, h)),
+      )
+      if (!inside) return false
+    }
+
+    if (this.vectorExclusionAtProjected(x, y) !== null) {
+      return false
+    }
+
+    const landInfo = this.landCapAtProjected(x, y)
+    return !landInfo.isWater && landInfo.cap > 0
+  }
+
+  /**
+   * Expanding-ring search on the active SpatialFactorField (up to `maxRadiusMeters`)
+   * to find the nearest genuinely habitable residential point, verified against vector cutouts.
+   */
+  private findNearestHabitablePoint(
+    origX: number,
+    origY: number,
+    maxRadiusMeters = MAX_SNAP_RADIUS_METERS,
+  ): { point: LatLng; distanceMeters: number } | null {
+    const sf = this.spatialField
+    const bounds = this.bounds
+    if (!sf || !bounds) return null
+
+    const cs = sf.cellSizeMeters
+    const halfCell = cs * 0.5
+    const fieldWidth = sf.cols * cs
+    const fieldHeight = sf.rows * cs
+
+    // Fast reject if point is farther than maxRadiusMeters outside the entire field bbox
+    const dxBox = origX < 0 ? -origX : origX > fieldWidth ? origX - fieldWidth : 0
+    const dyBox = origY < 0 ? -origY : origY > fieldHeight ? origY - fieldHeight : 0
+    if (dxBox * dxBox + dyBox * dyBox > maxRadiusMeters * maxRadiusMeters) {
+      return null
+    }
+
+    const startCol = Math.floor(origX / cs)
+    const startRow = Math.floor(origY / cs)
+    const maxRing = Math.ceil(maxRadiusMeters / cs) + 1
+    const maxDistSq = maxRadiusMeters * maxRadiusMeters
+
+    let bestDistSq = maxDistSq + 1
+    let bestX = 0
+    let bestY = 0
+    let found = false
+
+    const subOffsets: ReadonlyArray<readonly [number, number]> = [
+      [0, 0],
+      [-0.25 * cs, -0.25 * cs],
+      [0.25 * cs, -0.25 * cs],
+      [-0.25 * cs, 0.25 * cs],
+      [0.25 * cs, 0.25 * cs],
+    ]
+
+    const inspectCell = (col: number, row: number) => {
+      if (col < 0 || col >= sf.cols || row < 0 || row >= sf.rows) return
+      const idx = row * sf.cols + col
+      if (
+        sf.cityBoundaryMaskByCell[idx] !== 1 ||
+        sf.coverageMask[idx] < MIN_HABITABLE_COVERAGE ||
+        sf.waterMaskByCell[idx] === 1 ||
+        sf.roadMaskByCell[idx] === 1 ||
+        sf.noGoMaskByCell[idx] === 1 ||
+        sf.overlayExclusionMaskByCell[idx] === 1 ||
+        sf.landScoreCapByCell[idx] <= 0
+      ) {
+        return
+      }
+      if (sf.hasResidentialEvidence && sf.residentialCandidateMaskByCell[idx] !== 1) {
+        return
+      }
+
+      const cx = col * cs + halfCell
+      const cy = row * cs + halfCell
+      // Quick lower-bound distance check for this cell
+      const minDx = Math.max(0, Math.abs(cx - origX) - halfCell)
+      const minDy = Math.max(0, Math.abs(cy - origY) - halfCell)
+      if (minDx * minDx + minDy * minDy >= bestDistSq) return
+
+      for (let o = 0; o < subOffsets.length; o += 1) {
+        const sx = cx + subOffsets[o][0]
+        const sy = cy + subOffsets[o][1]
+        const dx = sx - origX
+        const dy = sy - origY
+        const dSq = dx * dx + dy * dy
+        if (dSq >= bestDistSq || dSq > maxDistSq) continue
+        if (this.isHabitableProjectedPoint(sx, sy)) {
+          bestDistSq = dSq
+          bestX = sx
+          bestY = sy
+          found = true
+          return
+        }
+      }
+    }
+
+    for (let ring = 0; ring <= maxRing; ring += 1) {
+      // Once the entire next ring is guaranteed farther than our best match, stop early
+      if (found) {
+        const ringMinDist = Math.max(0, (ring - 1) * cs)
+        if (ringMinDist * ringMinDist >= bestDistSq) {
+          break
+        }
+      }
+
+      if (ring === 0) {
+        inspectCell(startCol, startRow)
+        continue
+      }
+
+      const minC = startCol - ring
+      const maxC = startCol + ring
+      const minR = startRow - ring
+      const maxR = startRow + ring
+
+      for (let c = minC; c <= maxC; c += 1) {
+        inspectCell(c, minR)
+        inspectCell(c, maxR)
+      }
+      for (let r = minR + 1; r < maxR; r += 1) {
+        inspectCell(minC, r)
+        inspectCell(maxC, r)
+      }
+    }
+
+    if (!found) {
+      return null
+    }
+
+    return {
+      point: {
+        lat: bounds.north - bestY / METERS_PER_DEGREE_LAT,
+        lng: bounds.west + bestX / sf.metersPerDegreeLng,
+      },
+      distanceMeters: Math.round(Math.sqrt(bestDistSq)),
+    }
+  }
+
+  analyzePoint(
+    point: LatLng,
+    criteria: Criterion[],
+    dataCoverage: number,
+    scaleMode: ScoreScaleMode = this.lastScaleMode,
+  ): PointAnalysis {
+    const sf = this.spatialField
+    const bounds = this.bounds
+    if (!sf || !bounds || !this.poiGrids) {
+      throw new Error('Spatial field not initialized')
+    }
+
+    const orig = latLngToMeters(point, bounds, sf.metersPerDegreeLng)
+    const rawCol = Math.floor(orig.x / sf.cellSizeMeters)
+    const rawRow = Math.floor(orig.y / sf.cellSizeMeters)
+    const inFieldBounds = rawCol >= 0 && rawCol < sf.cols && rawRow >= 0 && rawRow < sf.rows
+    const col = clamp(rawCol, 0, sf.cols - 1)
+    const row = clamp(rawRow, 0, sf.rows - 1)
+    const cellIndex = row * sf.cols + col
+
+    // Check if the clicked point is non-residential / water / road / no-go / low-coverage edge
+    const origLandInfo = this.landCapAtProjected(orig.x, orig.y)
+    const origVectorExcl = this.vectorExclusionAtProjected(orig.x, orig.y)
+    const origInsideBoundary =
+      this.boundaryAreasProjected.length === 0 ||
+      this.boundaryAreasProjected.some(
+        (area) =>
+          pointInPolygon(orig.x, orig.y, area.points) &&
+          !area.holes.some((h) => pointInPolygon(orig.x, orig.y, h)),
+      )
+    const origIsWater =
+      origLandInfo.isWater ||
+      (inFieldBounds && Boolean(sf.waterMaskByCell[cellIndex])) ||
+      origVectorExcl === 'water'
+    const origIsRoad =
+      origVectorExcl === 'road' || (inFieldBounds && Boolean(sf.roadMaskByCell[cellIndex]))
+    const origIsNoGo =
+      (inFieldBounds && Boolean(sf.noGoMaskByCell[cellIndex])) ||
+      (!origLandInfo.isWater && origLandInfo.cap === 0)
+    const origHasOverlayInc = inFieldBounds && Boolean(sf.overlayInclusionMaskByCell[cellIndex])
+    const origHasOverlayExcl = inFieldBounds && Boolean(sf.overlayExclusionMaskByCell[cellIndex])
+    const origHasRes = inFieldBounds && Boolean(sf.residentialCandidateMaskByCell[cellIndex])
+    const origLowCoverage = !inFieldBounds || sf.coverageMask[cellIndex] < MIN_HABITABLE_COVERAGE
+    const origExcluded =
+      !inFieldBounds ||
+      !origInsideBoundary ||
+      origIsWater ||
+      origIsRoad ||
+      origIsNoGo ||
+      origVectorExcl === 'area' ||
+      origHasOverlayExcl ||
+      origLowCoverage ||
+      (sf.landPenaltyAreaCount > 0 && !origHasOverlayInc && !origHasRes)
+
+    if (origExcluded) {
+      const snapped = this.findNearestHabitablePoint(orig.x, orig.y, MAX_SNAP_RADIUS_METERS)
+      if (snapped) {
+        const reason: PointSnapReason = origIsWater
+          ? 'water'
+          : origIsRoad
+            ? 'road'
+            : origIsNoGo
+              ? 'no-go'
+              : 'non-residential'
+        return this.analyzePointExact(
+          snapped.point,
+          criteria,
+          dataCoverage,
+          scaleMode,
+          {
+            originalPoint: point,
+            distanceMeters: snapped.distanceMeters,
+            reason,
+          },
+        )
+      }
+    }
+
+    return this.analyzePointExact(point, criteria, dataCoverage, scaleMode)
+  }
+
+  private analyzePointExact(
+    point: LatLng,
+    criteria: Criterion[],
+    dataCoverage: number,
+    scaleMode: ScoreScaleMode,
+    snappedFrom?: PointSnapInfo,
+  ): PointAnalysis {
     const sf = this.spatialField
     const bounds = this.bounds
     if (!sf || !bounds || !this.poiGrids) {
@@ -2346,8 +2736,11 @@ export class ScoringEngine {
     }
 
     const p = latLngToMeters(point, bounds, sf.metersPerDegreeLng)
-    const col = clamp(Math.floor(p.x / sf.cellSizeMeters), 0, sf.cols - 1)
-    const row = clamp(Math.floor(p.y / sf.cellSizeMeters), 0, sf.rows - 1)
+    const rawCol = Math.floor(p.x / sf.cellSizeMeters)
+    const rawRow = Math.floor(p.y / sf.cellSizeMeters)
+    const inFieldBounds = rawCol >= 0 && rawCol < sf.cols && rawRow >= 0 && rawRow < sf.rows
+    const col = clamp(rawCol, 0, sf.cols - 1)
+    const row = clamp(rawRow, 0, sf.rows - 1)
     const cellIndex = row * sf.cols + col
 
     const criteriaById = Object.fromEntries(
@@ -2459,7 +2852,7 @@ export class ScoringEngine {
     const isRoad = vectorExclusion === 'road' || Boolean(sf.roadMaskByCell[cellIndex])
     const isAreaExcluded = vectorExclusion === 'area'
     const hasLandEvidence = sf.landPenaltyAreaCount > 0
-    const isOutsideCity = !isInsideBoundary
+    const isOutsideCity = !inFieldBounds || !isInsideBoundary
     const isExcluded =
       isOutsideCity ||
       isWater ||
@@ -2497,10 +2890,10 @@ export class ScoringEngine {
     const scoreRange = this.lastMaxScore - this.lastMinScore
     let score = 0
     if (!isExcluded) {
-      if (this.lastHasMeaningfulEvidence && scoreRange > 0.001) {
+      if (scaleMode === 'relative' && this.lastHasMeaningfulEvidence && scoreRange > 0.001) {
         score = clamp((cappedPointScore - this.lastMinScore) / scoreRange)
       } else {
-        score = cappedPointScore
+        score = clamp(cappedPointScore)
       }
     }
 
@@ -2846,6 +3239,7 @@ export class ScoringEngine {
       isWater,
       isExcluded,
       thesis,
+      ...(snappedFrom ? { snappedFrom } : {}),
     }
   }
 

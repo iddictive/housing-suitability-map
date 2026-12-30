@@ -40,8 +40,9 @@ export function MapControls({
   const isDark = theme === 'dark'
   const [isClearHovered, setIsClearHovered] = useState(false)
 
-  const buttonSize = isMobile ? 44 : 40
-  const iconSize = isMobile ? 18 : 17
+  const buttonSize = isMobile ? 44 : 34
+  const iconSize = isMobile ? 17 : 15
+  const iconStroke = isMobile ? 1.85 : 1.75
 
   const layerStyle: CSSProperties = {
     position: 'absolute',
@@ -50,18 +51,19 @@ export function MapControls({
     zIndex: 470,
   }
 
+  // Razor-slim compact floating legend capsule (~164x32px desktop, ~142x30px mobile)
   const legendStyle: CSSProperties = {
     position: 'absolute',
     left: isMobile ? '12px' : 'var(--edge-inset)',
     bottom: isMobile ? 'calc(var(--sheet-peek-offset) + 12px)' : 'var(--edge-inset)',
-    width: isMobile ? '152px' : '204px',
-    padding: isMobile ? '7px 10px' : '8px 11px',
+    width: isMobile ? '142px' : '164px',
+    padding: isMobile ? '5px 9px' : '6px 10px',
     borderRadius: 'var(--radius-well)',
-    backgroundColor: 'var(--surface-l3)',
+    backgroundColor: 'var(--surface-l2)',
     color: 'var(--ink-primary)',
     boxShadow: 'var(--shadow-float)',
     pointerEvents: 'auto',
-    opacity: showOverlay ? 1 : 0.45,
+    opacity: showOverlay ? 1 : 0.42,
     userSelect: 'none',
   }
 
@@ -69,29 +71,22 @@ export function MapControls({
   const stackStyle: CSSProperties = {
     position: 'absolute',
     right: isMobile ? '12px' : 'var(--edge-inset)',
-    bottom: isMobile ? 'calc(var(--sheet-peek-offset) + 28px)' : '28px',
+    bottom: isMobile ? 'calc(var(--sheet-peek-offset) + 26px)' : '24px',
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'flex-end',
-    gap: isMobile ? '6px' : '8px',
+    gap: isMobile ? '5px' : '6px',
     pointerEvents: 'auto',
     userSelect: 'none',
-  }
-
-  const desktopRowStyle: CSSProperties = {
-    display: 'flex',
-    flexDirection: isMobile ? 'column' : 'row',
-    alignItems: 'flex-end',
-    gap: isMobile ? '6px' : '8px',
   }
 
   const groupBaseStyle: CSSProperties = {
     display: 'flex',
     alignItems: 'center',
-    gap: '2px',
-    padding: '3px',
+    gap: isMobile ? '1px' : '2px',
+    padding: isMobile ? '2px' : '3px',
     borderRadius: 'var(--radius-well)',
-    backgroundColor: 'var(--surface-l3)',
+    backgroundColor: 'var(--surface-l2)',
     boxShadow: 'var(--shadow-float)',
   }
 
@@ -105,6 +100,24 @@ export function MapControls({
     flexDirection: 'row',
   }
 
+  const dockSeparatorStyle: CSSProperties = {
+    width: '1px',
+    height: '14px',
+    backgroundColor: 'var(--ink-muted)',
+    opacity: 0.22,
+    margin: '0 2px',
+    flexShrink: 0,
+  }
+
+  const railSeparatorStyle: CSSProperties = {
+    width: '18px',
+    height: '1px',
+    backgroundColor: 'var(--ink-muted)',
+    opacity: 0.22,
+    margin: '2px 0',
+    flexShrink: 0,
+  }
+
   // Background, hover, active, focus-visible, and transitions are owned by App.css/index.css
   const baseButtonStyle: CSSProperties = {
     width: `${buttonSize}px`,
@@ -112,29 +125,32 @@ export function MapControls({
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 'var(--radius-btn)',
+    borderRadius: isMobile ? 'var(--radius-btn)' : '8px',
     color: 'var(--ink-primary)',
-    transition: 'background-color var(--dur-fast) ease, color var(--dur-fast) ease, opacity var(--dur-fast) ease',
+    transition:
+      'background-color var(--dur-fast) ease, color var(--dur-fast) ease, opacity var(--dur-fast) ease',
   }
 
   const clearChipStyle: CSSProperties = {
     display: 'inline-flex',
     alignItems: 'center',
-    gap: '6px',
-    minHeight: isMobile ? '44px' : '36px',
-    padding: isMobile ? '0 14px' : '0 12px',
+    gap: '5px',
+    minHeight: isMobile ? '44px' : '30px',
+    padding: isMobile ? '0 13px' : '0 10px',
     borderRadius: 'var(--radius-pill)',
-    backgroundColor: isClearHovered ? 'var(--surface-l3-hover)' : 'var(--surface-l3)',
+    backgroundColor: isClearHovered ? 'var(--surface-l3-hover)' : 'var(--surface-l2)',
     color: 'var(--ink-primary)',
     boxShadow: 'var(--shadow-float)',
-    fontSize: '12.5px',
+    fontSize: isMobile ? '12.5px' : '11.5px',
     fontWeight: 500,
     lineHeight: 1,
     whiteSpace: 'nowrap',
-    transition: 'background-color var(--dur-fast) ease, color var(--dur-fast) ease, opacity var(--dur-fast) ease',
+    transition:
+      'background-color var(--dur-fast) ease, color var(--dur-fast) ease, opacity var(--dur-fast) ease',
   }
 
   const gradientCss = getLayerGradientCss(mode, theme)
+  const legendAriaLabel = `${legendLabels.title}: ${legendLabels.low} to ${legendLabels.high} (${legendLabels.mid})`
 
   return (
     <div
@@ -142,7 +158,7 @@ export function MapControls({
       style={layerStyle}
     >
       <section
-        aria-label={legendLabels.title}
+        aria-label={legendAriaLabel}
         className={`map-legend ${showOverlay ? '' : 'map-legend--muted'} ${
           isMobile ? 'map-legend--mobile' : ''
         }`}
@@ -158,22 +174,42 @@ export function MapControls({
           className="map-legend-header"
           style={{
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'baseline',
             justifyContent: 'space-between',
+            gap: '6px',
             marginBottom: '4px',
           }}
         >
           <span
             className="map-legend-title"
             style={{
-              fontSize: '11.5px',
-              fontWeight: 600,
-              lineHeight: 1.2,
+              fontSize: '10.5px',
+              fontWeight: 550,
+              lineHeight: 1.1,
               letterSpacing: '-0.01em',
-              color: 'var(--ink-primary)',
+              color: 'var(--ink-secondary)',
             }}
           >
             {legendLabels.title}
+          </span>
+          <span
+            className="map-legend-scale"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '3px',
+              fontSize: '10px',
+              fontWeight: 500,
+              lineHeight: 1.1,
+              fontVariantNumeric: 'tabular-nums',
+              color: 'var(--ink-muted)',
+            }}
+          >
+            <span>{legendLabels.low}</span>
+            <span aria-hidden="true" style={{ opacity: 0.5 }}>
+              –
+            </span>
+            <span>{legendLabels.high}</span>
           </span>
         </div>
 
@@ -181,31 +217,12 @@ export function MapControls({
           aria-hidden="true"
           className="map-legend-bar"
           style={{
-            height: '6px',
+            height: '4px',
             width: '100%',
             borderRadius: 'var(--radius-pill)',
             background: gradientCss,
           }}
         />
-
-        <div
-          className="map-legend-scale"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginTop: '4px',
-            fontSize: '10.5px',
-            fontWeight: 500,
-            lineHeight: 1.15,
-            fontVariantNumeric: 'tabular-nums',
-            color: 'var(--ink-secondary)',
-          }}
-        >
-          <span>{legendLabels.low}</span>
-          <span>{legendLabels.mid}</span>
-          <span>{legendLabels.high}</span>
-        </div>
       </section>
 
       <div
@@ -227,215 +244,161 @@ export function MapControls({
             title={tooltips.clearArea}
             type="button"
           >
-            <X size={14} strokeWidth={2.2} />
+            <X size={13} strokeWidth={2.1} />
             <span>{tooltips.clearArea}</span>
           </button>
         ) : null}
 
-        <div className="map-utility-groups" style={desktopRowStyle}>
-          {isMobile ? (
-            <>
-              <div className="map-util-group map-util-group--zoom" style={verticalGroupStyle}>
-                <button
-                  aria-label={tooltips.zoomIn}
-                  className="map-util-btn map-util-btn--zoom-in"
-                  onClick={onZoomIn}
-                  style={baseButtonStyle}
-                  title={tooltips.zoomIn}
-                  type="button"
-                >
-                  <Plus size={iconSize} strokeWidth={2} />
-                </button>
-                <button
-                  aria-label={tooltips.zoomOut}
-                  className="map-util-btn map-util-btn--zoom-out"
-                  onClick={onZoomOut}
-                  style={baseButtonStyle}
-                  title={tooltips.zoomOut}
-                  type="button"
-                >
-                  <Minus size={iconSize} strokeWidth={2} />
-                </button>
-              </div>
+        {isMobile ? (
+          <div className="map-util-group map-util-group--rail" style={verticalGroupStyle}>
+            <button
+              aria-label={tooltips.zoomIn}
+              className="map-util-btn map-util-btn--zoom-in"
+              onClick={onZoomIn}
+              style={baseButtonStyle}
+              title={tooltips.zoomIn}
+              type="button"
+            >
+              <Plus size={iconSize} strokeWidth={1.95} />
+            </button>
+            <button
+              aria-label={tooltips.zoomOut}
+              className="map-util-btn map-util-btn--zoom-out"
+              onClick={onZoomOut}
+              style={baseButtonStyle}
+              title={tooltips.zoomOut}
+              type="button"
+            >
+              <Minus size={iconSize} strokeWidth={1.95} />
+            </button>
 
-              <div className="map-util-group map-util-group--nav" style={verticalGroupStyle}>
-                <button
-                  aria-label={tooltips.recenter}
-                  className="map-util-btn map-util-btn--recenter"
-                  onClick={onRecenter}
-                  style={baseButtonStyle}
-                  title={tooltips.recenter}
-                  type="button"
-                >
-                  <LocateFixed size={iconSize} strokeWidth={1.9} />
-                </button>
-                <button
-                  aria-label={tooltips.drawArea}
-                  aria-pressed={isRegionSelectMode}
-                  className={`map-util-btn map-util-btn--draw ${
-                    isRegionSelectMode ? 'is-active' : ''
-                  }`}
-                  onClick={onToggleRegionSelect}
-                  style={baseButtonStyle}
-                  title={tooltips.drawArea}
-                  type="button"
-                >
-                  <SquareDashed size={iconSize} strokeWidth={1.9} />
-                </button>
-              </div>
+            <span aria-hidden="true" className="map-util-sep" style={railSeparatorStyle} />
 
-              <div className="map-util-group map-util-group--prefs" style={horizontalGroupStyle}>
-                <button
-                  aria-label={tooltips.toggleBasemap}
-                  aria-pressed={basemap === 'osm'}
-                  className={`map-util-btn map-util-btn--basemap ${
-                    basemap === 'osm' ? 'is-active' : ''
-                  }`}
-                  onClick={onToggleBasemap}
-                  style={baseButtonStyle}
-                  title={tooltips.toggleBasemap}
-                  type="button"
-                >
-                  {basemap === 'clean' ? (
-                    <Layers size={iconSize} strokeWidth={1.9} />
-                  ) : (
-                    <MapIcon size={iconSize} strokeWidth={1.9} />
-                  )}
-                </button>
-                <button
-                  aria-label={tooltips.toggleTheme}
-                  aria-pressed={isDark}
-                  className="map-util-btn map-util-btn--theme"
-                  onClick={onToggleTheme}
-                  style={baseButtonStyle}
-                  title={tooltips.toggleTheme}
-                  type="button"
-                >
-                  {isDark ? (
-                    <Sun size={iconSize} strokeWidth={1.9} />
-                  ) : (
-                    <Moon size={iconSize} strokeWidth={1.9} />
-                  )}
-                </button>
-                <button
-                  aria-label={tooltips.toggleLanguage}
-                  className="map-util-btn map-util-btn--lang"
-                  onClick={onToggleLanguage}
-                  style={{
-                    ...baseButtonStyle,
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    letterSpacing: '0.01em',
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
-                  title={tooltips.toggleLanguage}
-                  type="button"
-                >
-                  {language === 'ru' ? 'RU' : 'EN'}
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="map-util-group map-util-group--prefs" style={horizontalGroupStyle}>
-                <button
-                  aria-label={tooltips.toggleBasemap}
-                  aria-pressed={basemap === 'osm'}
-                  className={`map-util-btn map-util-btn--basemap ${
-                    basemap === 'osm' ? 'is-active' : ''
-                  }`}
-                  onClick={onToggleBasemap}
-                  style={baseButtonStyle}
-                  title={tooltips.toggleBasemap}
-                  type="button"
-                >
-                  {basemap === 'clean' ? (
-                    <Layers size={iconSize} strokeWidth={1.9} />
-                  ) : (
-                    <MapIcon size={iconSize} strokeWidth={1.9} />
-                  )}
-                </button>
-                <button
-                  aria-label={tooltips.toggleTheme}
-                  aria-pressed={isDark}
-                  className="map-util-btn map-util-btn--theme"
-                  onClick={onToggleTheme}
-                  style={baseButtonStyle}
-                  title={tooltips.toggleTheme}
-                  type="button"
-                >
-                  {isDark ? (
-                    <Sun size={iconSize} strokeWidth={1.9} />
-                  ) : (
-                    <Moon size={iconSize} strokeWidth={1.9} />
-                  )}
-                </button>
-                <button
-                  aria-label={tooltips.toggleLanguage}
-                  className="map-util-btn map-util-btn--lang"
-                  onClick={onToggleLanguage}
-                  style={{
-                    ...baseButtonStyle,
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    letterSpacing: '0.01em',
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
-                  title={tooltips.toggleLanguage}
-                  type="button"
-                >
-                  {language === 'ru' ? 'RU' : 'EN'}
-                </button>
-                <button
-                  aria-label={tooltips.drawArea}
-                  aria-pressed={isRegionSelectMode}
-                  className={`map-util-btn map-util-btn--draw ${
-                    isRegionSelectMode ? 'is-active' : ''
-                  }`}
-                  onClick={onToggleRegionSelect}
-                  style={baseButtonStyle}
-                  title={tooltips.drawArea}
-                  type="button"
-                >
-                  <SquareDashed size={iconSize} strokeWidth={1.9} />
-                </button>
-                <button
-                  aria-label={tooltips.recenter}
-                  className="map-util-btn map-util-btn--recenter"
-                  onClick={onRecenter}
-                  style={baseButtonStyle}
-                  title={tooltips.recenter}
-                  type="button"
-                >
-                  <LocateFixed size={iconSize} strokeWidth={1.9} />
-                </button>
-              </div>
+            <button
+              aria-label={tooltips.recenter}
+              className="map-util-btn map-util-btn--recenter"
+              onClick={onRecenter}
+              style={baseButtonStyle}
+              title={tooltips.recenter}
+              type="button"
+            >
+              <LocateFixed size={iconSize} strokeWidth={iconStroke} />
+            </button>
+            <button
+              aria-label={tooltips.drawArea}
+              aria-pressed={isRegionSelectMode}
+              className={`map-util-btn map-util-btn--draw ${
+                isRegionSelectMode ? 'is-active' : ''
+              }`}
+              onClick={onToggleRegionSelect}
+              style={baseButtonStyle}
+              title={tooltips.drawArea}
+              type="button"
+            >
+              <SquareDashed size={iconSize} strokeWidth={iconStroke} />
+            </button>
+          </div>
+        ) : (
+          <div className="map-util-group map-util-group--dock" style={horizontalGroupStyle}>
+            <button
+              aria-label={tooltips.toggleBasemap}
+              aria-pressed={basemap === 'osm'}
+              className={`map-util-btn map-util-btn--basemap ${
+                basemap === 'osm' ? 'is-active' : ''
+              }`}
+              onClick={onToggleBasemap}
+              style={baseButtonStyle}
+              title={tooltips.toggleBasemap}
+              type="button"
+            >
+              {basemap === 'clean' ? (
+                <Layers size={iconSize} strokeWidth={iconStroke} />
+              ) : (
+                <MapIcon size={iconSize} strokeWidth={iconStroke} />
+              )}
+            </button>
+            <button
+              aria-label={tooltips.toggleTheme}
+              aria-pressed={isDark}
+              className="map-util-btn map-util-btn--theme"
+              onClick={onToggleTheme}
+              style={baseButtonStyle}
+              title={tooltips.toggleTheme}
+              type="button"
+            >
+              {isDark ? (
+                <Sun size={iconSize} strokeWidth={iconStroke} />
+              ) : (
+                <Moon size={iconSize} strokeWidth={iconStroke} />
+              )}
+            </button>
+            <button
+              aria-label={tooltips.toggleLanguage}
+              className="map-util-btn map-util-btn--lang"
+              onClick={onToggleLanguage}
+              style={{
+                ...baseButtonStyle,
+                fontSize: '11px',
+                fontWeight: 600,
+                letterSpacing: '0.01em',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+              title={tooltips.toggleLanguage}
+              type="button"
+            >
+              {language === 'ru' ? 'RU' : 'EN'}
+            </button>
 
-              <div className="map-util-group map-util-group--zoom" style={verticalGroupStyle}>
-                <button
-                  aria-label={tooltips.zoomIn}
-                  className="map-util-btn map-util-btn--zoom-in"
-                  onClick={onZoomIn}
-                  style={baseButtonStyle}
-                  title={tooltips.zoomIn}
-                  type="button"
-                >
-                  <Plus size={iconSize} strokeWidth={2} />
-                </button>
-                <button
-                  aria-label={tooltips.zoomOut}
-                  className="map-util-btn map-util-btn--zoom-out"
-                  onClick={onZoomOut}
-                  style={baseButtonStyle}
-                  title={tooltips.zoomOut}
-                  type="button"
-                >
-                  <Minus size={iconSize} strokeWidth={2} />
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+            <span aria-hidden="true" className="map-util-sep" style={dockSeparatorStyle} />
+
+            <button
+              aria-label={tooltips.drawArea}
+              aria-pressed={isRegionSelectMode}
+              className={`map-util-btn map-util-btn--draw ${
+                isRegionSelectMode ? 'is-active' : ''
+              }`}
+              onClick={onToggleRegionSelect}
+              style={baseButtonStyle}
+              title={tooltips.drawArea}
+              type="button"
+            >
+              <SquareDashed size={iconSize} strokeWidth={iconStroke} />
+            </button>
+            <button
+              aria-label={tooltips.recenter}
+              className="map-util-btn map-util-btn--recenter"
+              onClick={onRecenter}
+              style={baseButtonStyle}
+              title={tooltips.recenter}
+              type="button"
+            >
+              <LocateFixed size={iconSize} strokeWidth={iconStroke} />
+            </button>
+
+            <span aria-hidden="true" className="map-util-sep" style={dockSeparatorStyle} />
+
+            <button
+              aria-label={tooltips.zoomOut}
+              className="map-util-btn map-util-btn--zoom-out"
+              onClick={onZoomOut}
+              style={baseButtonStyle}
+              title={tooltips.zoomOut}
+              type="button"
+            >
+              <Minus size={iconSize} strokeWidth={1.9} />
+            </button>
+            <button
+              aria-label={tooltips.zoomIn}
+              className="map-util-btn map-util-btn--zoom-in"
+              onClick={onZoomIn}
+              style={baseButtonStyle}
+              title={tooltips.zoomIn}
+              type="button"
+            >
+              <Plus size={iconSize} strokeWidth={1.9} />
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )

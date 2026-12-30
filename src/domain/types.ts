@@ -262,6 +262,7 @@ export type EvaluationProfile = {
 }
 
 export type LayerMode = 'suitability' | 'risk' | 'opportunity'
+export type ScoreScaleMode = 'relative' | 'absolute'
 export type AppLanguage = 'en' | 'ru'
 export type ThemeMode = 'light' | 'dark'
 export type BasemapStyle = 'clean' | 'osm'
@@ -328,6 +329,14 @@ export type PointDataItem = {
   statusCode?: string
 }
 
+export type PointSnapReason = 'water' | 'road' | 'no-go' | 'non-residential'
+
+export type PointSnapInfo = {
+  originalPoint: LatLng
+  distanceMeters: number
+  reason: PointSnapReason
+}
+
 export type PointAnalysis = {
   point: LatLng
   score: number
@@ -346,6 +355,8 @@ export type PointAnalysis = {
   isWater: boolean
   isExcluded: boolean
   thesis: string
+  /** Set when a non-residential click automatically snapped to the nearest habitable residential spot. */
+  snappedFrom?: PointSnapInfo
 }
 
 export type SavedSite = PointAnalysis & {
@@ -442,6 +453,8 @@ export type SpatialFactorField = {
 }
 
 export type MixedSuitabilityField = Omit<SpatialFactorField, 'factorScores' | 'landScoreCapByCell'> & {
+  /** Normalization mode used to compute scores ('relative' percentile or 'absolute' raw rubric). */
+  scaleMode: ScoreScaleMode
   /** City-wide normalized suitability scores [0..1]. */
   scores: Float32Array
   /** Pre-smoothed suitability scores [0..1] for fast canvas upload. */
@@ -481,6 +494,7 @@ export type BuildFieldPayload = {
   residentialSeedGrid: ResidentialSeedGrid | null
   buildingDataMode: BuildingDataMode
   dataCoverage: number
+  scaleMode?: ScoreScaleMode
 }
 
 export type WorkerComputeRequest =
@@ -495,6 +509,7 @@ export type WorkerComputeRequest =
       payload: {
         criteria: Criterion[]
         checkpoints: CityCheckpoint[]
+        scaleMode?: ScoreScaleMode
       }
     }
   | {
@@ -504,6 +519,7 @@ export type WorkerComputeRequest =
         point: LatLng
         criteria: Criterion[]
         dataCoverage: number
+        scaleMode?: ScoreScaleMode
       }
     }
 
@@ -542,6 +558,7 @@ export type UrlAppState = {
   pointLat?: number
   pointLng?: number
   layer?: LayerMode
+  scale?: ScoreScaleMode
   profile?: string
   grid?: number
   lang?: AppLanguage

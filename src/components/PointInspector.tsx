@@ -6,6 +6,7 @@ import {
   formatCoords,
   formatCriterionLabel,
   formatFactorDetail,
+  formatSnappedNote,
   formatVerdict,
   getCopy,
 } from '../domain/i18n'
@@ -168,6 +169,12 @@ export function PointInspectorBody({
               </div>
             )}
 
+            {!hideHeroSummary && analysis.snappedFrom && (
+              <div className="inspector-snap-note tabular-num">
+                {formatSnappedNote(analysis.snappedFrom.distanceMeters, language)}
+              </div>
+            )}
+
             <div className="inspector-metric-strip">
               <div className="metric-pair">
                 <span
@@ -236,11 +243,15 @@ export function PointInspectorBody({
                 {visibleFactors.map((factor) => {
                   const rounded = Math.max(0, Math.min(100, Math.round(factor.score)))
                   const barColor = cssColorForScore(rounded)
+                  const detailText = formatFactorDetail(factor, language)
                   return (
                     <div key={factor.id} className="factor-row">
                       <div className="factor-row-head">
                         <span className="factor-name">
                           {formatCriterionLabel(factor.id, language)}
+                        </span>
+                        <span className="factor-detail-inline tabular-num" title={detailText}>
+                          {detailText}
                         </span>
                         <span className="factor-score tabular-num">{rounded}</span>
                       </div>
@@ -252,9 +263,6 @@ export function PointInspectorBody({
                             backgroundColor: barColor,
                           }}
                         />
-                      </div>
-                      <div className="factor-detail tabular-num">
-                        {formatFactorDetail(factor, language)}
                       </div>
                     </div>
                   )

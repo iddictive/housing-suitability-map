@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react'
+import L from 'leaflet'
 import type {
-  Bounds as LeafletBounds,
+  LatLng as LeafletLatLng,
   LatLngBounds as LeafletLatLngBounds,
+  Point as LeafletPoint,
   ZoomAnimEvent,
 } from 'leaflet'
 import { useMap } from 'react-leaflet'
@@ -18,17 +20,18 @@ import type {
 } from '../../domain/types'
 
 type ZoomAnimationMap = ReturnType<typeof useMap> & {
-  _latLngBoundsToNewLayerBounds: (
-    bounds: LeafletLatLngBounds,
+  _latLngToNewLayerPoint?: (
+    latlng: L.LatLngExpression,
     zoom: number,
     center: ZoomAnimEvent['center'],
-  ) => LeafletBounds
+  ) => LeafletPoint
 }
 
 const DEG_TO_RAD = Math.PI / 180
 const MAX_SMOOTH_DIM = 1024
 const AREA_CUTOUT_MIN_ZOOM = 10
 const ROAD_CUTOUT_MIN_ZOOM = 13
+const CANVAS_PAD_RATIO = 0.25
 
 function clamp01(value: number): number {
   return value <= 0 ? 0 : value >= 1 ? 1 : value
@@ -181,11 +184,11 @@ function rasterizeFieldToOffscreen(
       ? 1
       : mode === 'risk'
         ? theme === 'dark'
-          ? 0.34
-          : 0.56
+          ? 0.28
+          : 0.5
         : theme === 'dark'
-          ? 0.34
-          : 0.54
+          ? 0.28
+          : 0.48
 
   for (let row = 0; row < rows; row += 1) {
     const rowStart = row * cols
@@ -450,7 +453,7 @@ function eraseExclusionLines(
 function drawVectorCutouts(
   context: CanvasRenderingContext2D,
   field: MixedSuitabilityField,
-  canvasBounds: LeafletLatLngBounds,
+  paddedViewBounds: LeafletLatLngBounds,
   drawX: number,
   drawY: number,
   drawWidth: number,
@@ -473,8 +476,8 @@ function drawVectorCutouts(
 
   const scaleX = drawWidth / lngSpan
   const scaleY = drawHeight / mercSpan
-  const padLat = (canvasBounds.getNorth() - canvasBounds.getSouth()) * 0.04
-  const padLng = (canvasBounds.getEast() - canvasBounds.getWest()) * 0.04
+  const padLat = (paddedViewBounds.getNorth() - paddedViewBounds.getSouth()) * 0.04
+  const padLng = (paddedViewBounds.getEast() - paddedViewBounds.getWest()) * 0.04
   const latSpanDeg = field.north - field.south
   const approxPxPerDegLat = latSpanDeg > 0 ? drawHeight / latSpanDeg : 0
 
@@ -484,10 +487,10 @@ function drawVectorCutouts(
     pxPerMeter: approxPxPerDegLat / METERS_PER_DEGREE_LAT,
     minFeaturePx: isInteracting ? 2.4 : 1.1,
     viewBounds: {
-      south: canvasBounds.getSouth() - padLat,
-      west: canvasBounds.getWest() - padLng,
-      north: canvasBounds.getNorth() + padLat,
-      east: canvasBounds.getEast() + padLng,
+      south: paddedViewBounds.getSouth() - padLat,
+      west: paddedViewBounds.getWest() - padLng,
+      north: paddedViewBounds.getNorth() + padLat,
+      east: paddedViewBounds.getEast() + padLng,
     },
     toX: (lng: number) => drawX + (lng - field.west) * scaleX,
     toY: (lat: number) => drawY + (mercNorth - mercatorY(lat)) * scaleY,
@@ -514,6 +517,119 @@ function drawVectorCutouts(
   }
 }
 
+type CanvasRenderState = {
+  pixelWidth: number
+  pixelHeight: number
+  cssWidth: number
+  cssHeight: number
+  drawnTopLeftLatLng: LeafletLatLng | null
+  drawnZoom: number | null
+  lastSettledKey: string
+}
+
+function renderPaddedOverlayCanvas(
+  map: ReturnType<typeof useMap>,
+  canvas: HTMLCanvasElement,
+  context: CanvasRenderingContext2D,
+  state: CanvasRenderState,
+  activeField: MixedSuitabilityField | null,
+  smoothOffscreen: HTMLCanvasElement | null,
+  hasOffscreen: boolean,
+  rasterVersion: number,
+  isInteracting: boolean,
+): void {
+  const size = map.getSize()
+  if (size.x <= 0 || size.y <= 0) {
+    return
+  }
+
+  const zoom = map.getZoom()
+  const center = map.getCenter()
+  const settledKey = isInteracting
+    ? ''
+    : `${zoom.toFixed(4)}:${center.lat.toFixed(6)}:${center.lng.toFixed(6)}:${size.x}x${size.y}:${rasterVersion}`
+
+  if (!isInteracting && settledKey === state.lastSettledKey && state.drawnZoom === zoom) {
+    return
+  }
+
+  const padX = Math.round(size.x * CANVAS_PAD_RATIO)
+  const padY = Math.round(size.y * CANVAS_PAD_RATIO)
+  const cssWidth = size.x + padX * 2
+  const cssHeight = size.y + padY * 2
+  const deviceScale = Math.min(window.devicePixelRatio || 1, 2)
+  const nextPixelWidth = Math.round(cssWidth * deviceScale)
+  const nextPixelHeight = Math.round(cssHeight * deviceScale)
+
+  if (state.pixelWidth !== nextPixelWidth || state.pixelHeight !== nextPixelHeight) {
+    state.pixelWidth = nextPixelWidth
+    state.pixelHeight = nextPixelHeight
+    canvas.width = nextPixelWidth
+    canvas.height = nextPixelHeight
+  }
+
+  if (state.cssWidth !== cssWidth || state.cssHeight !== cssHeight) {
+    state.cssWidth = cssWidth
+    state.cssHeight = cssHeight
+    canvas.style.width = `${cssWidth}px`
+    canvas.style.height = `${cssHeight}px`
+  }
+
+  const topLeftLayerPt = map.containerPointToLayerPoint([-padX, -padY])
+  const topLeftLatLng = map.layerPointToLatLng(topLeftLayerPt)
+  const pixelOrigin = map.getPixelOrigin()
+  const topLeftWorldX = topLeftLayerPt.x + pixelOrigin.x
+  const topLeftWorldY = topLeftLayerPt.y + pixelOrigin.y
+
+  state.drawnTopLeftLatLng = topLeftLatLng
+  state.drawnZoom = zoom
+  state.lastSettledKey = settledKey
+
+  // Anchor canvas in layer space at scale = 1 (sub-pixel lockstep via DomUtil.setTransform)
+  L.DomUtil.setTransform(canvas, topLeftLayerPt, 1)
+
+  context.setTransform(deviceScale, 0, 0, deviceScale, 0, 0)
+  context.clearRect(0, 0, cssWidth, cssHeight)
+
+  if (!activeField || !hasOffscreen || !smoothOffscreen || smoothOffscreen.width === 0) {
+    return
+  }
+
+  const nwWorld = map.project([activeField.north, activeField.west], zoom)
+  const seWorld = map.project([activeField.south, activeField.east], zoom)
+  const drawX = nwWorld.x - topLeftWorldX
+  const drawY = nwWorld.y - topLeftWorldY
+  const drawWidth = seWorld.x - nwWorld.x
+  const drawHeight = seWorld.y - nwWorld.y
+
+  if (drawWidth <= 0 || drawHeight <= 0) {
+    return
+  }
+
+  // Skip drawing if field lies completely outside the padded canvas buffer
+  if (drawX + drawWidth < 0 || drawY + drawHeight < 0 || drawX > cssWidth || drawY > cssHeight) {
+    return
+  }
+
+  context.globalCompositeOperation = 'source-over'
+  context.imageSmoothingEnabled = true
+  context.imageSmoothingQuality = isInteracting ? 'low' : 'high'
+  context.drawImage(smoothOffscreen, drawX, drawY, drawWidth, drawHeight)
+
+  const paddedBounds = map.getBounds().pad(CANVAS_PAD_RATIO + 0.05)
+  drawVectorCutouts(
+    context,
+    activeField,
+    paddedBounds,
+    drawX,
+    drawY,
+    drawWidth,
+    drawHeight,
+    zoom,
+    isInteracting,
+  )
+}
+
 export function SuitabilityCanvasOverlay({
   field,
   mode,
@@ -527,6 +643,7 @@ export function SuitabilityCanvasOverlay({
   const rawOffscreenRef = useRef<HTMLCanvasElement | null>(null)
   const smoothOffscreenRef = useRef<HTMLCanvasElement | null>(null)
   const hasOffscreenRef = useRef(false)
+  const rasterVersionRef = useRef(0)
 
   const fieldRef = useRef<MixedSuitabilityField | null>(field)
   const visibleRef = useRef<boolean>(visible)
@@ -555,80 +672,41 @@ export function SuitabilityCanvasOverlay({
     rawOffscreenRef.current = document.createElement('canvas')
     smoothOffscreenRef.current = document.createElement('canvas')
 
+    const renderState: CanvasRenderState = {
+      pixelWidth: 0,
+      pixelHeight: 0,
+      cssWidth: 0,
+      cssHeight: 0,
+      drawnTopLeftLatLng: null,
+      drawnZoom: null,
+      lastSettledKey: '',
+    }
+
     let frameId = 0
-    let canvasWidth = 0
-    let canvasHeight = 0
     let isInteracting = false
-    let isZooming = false
-    let canvasBounds = map.getBounds()
+    let isZoomAnimating = false
 
-    const draw = () => {
-      if (isZooming || !visibleRef.current) {
+    const cancelPendingFrame = () => {
+      if (frameId) {
+        window.cancelAnimationFrame(frameId)
+        frameId = 0
+      }
+    }
+
+    const drawNow = (interactiveMode: boolean) => {
+      if (isZoomAnimating || !visibleRef.current) {
         return
       }
-
-      const size = map.getSize()
-      if (size.x <= 0 || size.y <= 0) {
-        return
-      }
-
-      const deviceScale = Math.min(window.devicePixelRatio || 1, 2)
-      const nextCanvasWidth = Math.round(size.x * deviceScale)
-      const nextCanvasHeight = Math.round(size.y * deviceScale)
-
-      if (canvasWidth !== nextCanvasWidth || canvasHeight !== nextCanvasHeight) {
-        canvasWidth = nextCanvasWidth
-        canvasHeight = nextCanvasHeight
-        canvas.width = canvasWidth
-        canvas.height = canvasHeight
-        canvas.style.width = `${size.x}px`
-        canvas.style.height = `${size.y}px`
-      }
-
-      const topLeft = map.containerPointToLayerPoint([0, 0])
-      canvasBounds = map.getBounds()
-      canvas.style.transform = `translate3d(${topLeft.x}px, ${topLeft.y}px, 0)`
-
-      context.setTransform(deviceScale, 0, 0, deviceScale, 0, 0)
-      context.clearRect(0, 0, size.x, size.y)
-
-      const activeField = fieldRef.current
-      const smoothOffscreen = smoothOffscreenRef.current
-      if (!activeField || !hasOffscreenRef.current || !smoothOffscreen || smoothOffscreen.width === 0) {
-        return
-      }
-
-      const nw = map.latLngToContainerPoint([activeField.north, activeField.west])
-      const se = map.latLngToContainerPoint([activeField.south, activeField.east])
-      const drawX = nw.x
-      const drawY = nw.y
-      const drawWidth = se.x - nw.x
-      const drawHeight = se.y - nw.y
-
-      if (drawWidth <= 0 || drawHeight <= 0) {
-        return
-      }
-
-      // Skip drawing entirely if field is completely off-screen
-      if (drawX + drawWidth < 0 || drawY + drawHeight < 0 || drawX > size.x || drawY > size.y) {
-        return
-      }
-
-      context.globalCompositeOperation = 'source-over'
-      context.imageSmoothingEnabled = true
-      context.imageSmoothingQuality = isInteracting ? 'low' : 'high'
-      context.drawImage(smoothOffscreen, drawX, drawY, drawWidth, drawHeight)
-
-      drawVectorCutouts(
+      renderPaddedOverlayCanvas(
+        map,
+        canvas,
         context,
-        activeField,
-        canvasBounds,
-        drawX,
-        drawY,
-        drawWidth,
-        drawHeight,
-        map.getZoom(),
-        isInteracting,
+        renderState,
+        fieldRef.current,
+        smoothOffscreenRef.current,
+        hasOffscreenRef.current,
+        rasterVersionRef.current,
+        interactiveMode,
       )
     }
 
@@ -638,64 +716,113 @@ export function SuitabilityCanvasOverlay({
       }
       frameId = window.requestAnimationFrame(() => {
         frameId = 0
-        draw()
+        drawNow(isInteracting)
       })
     }
 
     drawSchedulerRef.current = scheduleDraw
 
+    // Synchronous 0ms GPU transform sync on EVERY zoom/move frame (100% lockstep with flyTo & pan)
+    const syncTransform = () => {
+      if (isZoomAnimating || !visibleRef.current) {
+        return
+      }
+      const { drawnTopLeftLatLng, drawnZoom, cssWidth, cssHeight } = renderState
+      if (!drawnTopLeftLatLng || drawnZoom === null) {
+        return
+      }
+
+      const currentZoom = map.getZoom()
+      const scale = map.getZoomScale(currentZoom, drawnZoom)
+      const pos = map.project(drawnTopLeftLatLng, currentZoom).subtract(map.getPixelOrigin())
+      L.DomUtil.setTransform(canvas, pos, scale)
+
+      // If a huge pan or cross-city zoom-out arc moves past our 25% buffer while field is in view,
+      // re-anchor synchronously in the same frame so edges stay covered with zero lag
+      const activeField = fieldRef.current
+      if (!activeField || !hasOffscreenRef.current) {
+        return
+      }
+      const size = map.getSize()
+      const topLeftContainer = map.layerPointToContainerPoint(pos)
+      const uncovered =
+        topLeftContainer.x > 4 ||
+        topLeftContainer.y > 4 ||
+        topLeftContainer.x + cssWidth * scale < size.x - 4 ||
+        topLeftContainer.y + cssHeight * scale < size.y - 4
+
+      if (uncovered) {
+        const viewBounds = map.getBounds()
+        const fieldVisible =
+          activeField.west <= viewBounds.getEast() &&
+          activeField.east >= viewBounds.getWest() &&
+          activeField.south <= viewBounds.getNorth() &&
+          activeField.north >= viewBounds.getSouth()
+        if (fieldVisible) {
+          cancelPendingFrame()
+          drawNow(true)
+        }
+      }
+    }
+
     const handleMoveStart = () => {
       isInteracting = true
     }
 
-    const handleZoomStart = () => {
-      isInteracting = true
-      isZooming = true
-    }
-
+    // CSS wheel/button zoom animation lockstep via _latLngToNewLayerPoint
     const handleZoomAnimation = (event: ZoomAnimEvent) => {
       const animatedMap = map as ZoomAnimationMap
-      if (typeof animatedMap._latLngBoundsToNewLayerBounds !== 'function') {
+      const { drawnTopLeftLatLng, drawnZoom } = renderState
+      if (
+        !drawnTopLeftLatLng ||
+        drawnZoom === null ||
+        typeof animatedMap._latLngToNewLayerPoint !== 'function'
+      ) {
         return
       }
-      const scale = map.getZoomScale(event.zoom)
-      const nextBounds = animatedMap._latLngBoundsToNewLayerBounds(
-        canvasBounds,
-        event.zoom,
-        event.center,
-      )
-      const offset = nextBounds.min
-      if (!offset) {
-        return
-      }
-      canvas.style.transform = `translate3d(${offset.x}px, ${offset.y}px, 0) scale(${scale})`
+      isZoomAnimating = true
+      isInteracting = true
+      cancelPendingFrame()
+      const scale = map.getZoomScale(event.zoom, drawnZoom)
+      const pos = animatedMap._latLngToNewLayerPoint(drawnTopLeftLatLng, event.zoom, event.center)
+      L.DomUtil.setTransform(canvas, pos, scale)
     }
 
-    const handleInteractionEnd = () => {
-      isZooming = false
+    // Settled full-resolution synchronous redraw (resets scale = 1 & anchor with zero 1-frame flash)
+    const handleViewSettled = () => {
+      isZoomAnimating = false
       isInteracting = false
-      scheduleDraw()
+      cancelPendingFrame()
+      drawNow(false)
+    }
+
+    const handleViewResetOrResize = () => {
+      isZoomAnimating = false
+      isInteracting = false
+      renderState.lastSettledKey = ''
+      cancelPendingFrame()
+      drawNow(false)
     }
 
     map.on('movestart', handleMoveStart)
-    map.on('zoomstart', handleZoomStart)
+    map.on('zoom', syncTransform)
+    map.on('move', syncTransform)
     map.on('zoomanim', handleZoomAnimation)
-    map.on('move resize viewreset', scheduleDraw)
-    map.on('moveend zoomend', handleInteractionEnd)
+    map.on('moveend zoomend', handleViewSettled)
+    map.on('viewreset resize', handleViewResetOrResize)
 
     // Initial draw if offscreen raster was already prepared
     scheduleDraw()
 
     return () => {
-      if (frameId) {
-        window.cancelAnimationFrame(frameId)
-      }
+      cancelPendingFrame()
       drawSchedulerRef.current = null
       map.off('movestart', handleMoveStart)
-      map.off('zoomstart', handleZoomStart)
+      map.off('zoom', syncTransform)
+      map.off('move', syncTransform)
       map.off('zoomanim', handleZoomAnimation)
-      map.off('move resize viewreset', scheduleDraw)
-      map.off('moveend zoomend', handleInteractionEnd)
+      map.off('moveend zoomend', handleViewSettled)
+      map.off('viewreset resize', handleViewResetOrResize)
       canvas.remove()
       canvasRef.current = null
       rawOffscreenRef.current = null
@@ -707,6 +834,7 @@ export function SuitabilityCanvasOverlay({
   // Rebuild offscreen raster ONLY when field, mode, or theme changes (never on opacity drag!)
   useEffect(() => {
     fieldRef.current = field
+    rasterVersionRef.current += 1
 
     const rawOffscreen = rawOffscreenRef.current
     const smoothOffscreen = smoothOffscreenRef.current
@@ -728,15 +856,18 @@ export function SuitabilityCanvasOverlay({
   }, [field, mode, theme])
 
   // 0ms compositor-only opacity update (never re-rasterizes or recreates canvas)
+  // Dark basemap gets a subtle +8% perceived-luminance compensation (0.52 -> ~0.56 feel)
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) {
       return
     }
     const clampedOpacity = clamp01(Number.isFinite(opacity) ? opacity : 0)
-    canvas.style.opacity = visible ? String(clampedOpacity) : '0'
+    const effectiveOpacity =
+      theme === 'dark' ? Math.min(0.88, clampedOpacity * 1.08) : clampedOpacity
+    canvas.style.opacity = visible ? String(effectiveOpacity) : '0'
     canvas.style.visibility = visible && clampedOpacity > 0 ? 'visible' : 'hidden'
-  }, [opacity, visible])
+  }, [opacity, theme, visible])
 
   // Trigger a single draw when visibility turns back on (in case map moved while hidden)
   useEffect(() => {

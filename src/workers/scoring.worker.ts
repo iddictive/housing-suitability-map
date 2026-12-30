@@ -90,7 +90,11 @@ workerScope.onmessage = (event: MessageEvent<WorkerComputeRequest>) => {
     }
 
     if (request.type === 'MIX_FIELD') {
-      const result = engine.mixField(request.payload.criteria, request.payload.checkpoints)
+      const result = engine.mixField(
+        request.payload.criteria,
+        request.payload.checkpoints,
+        request.payload.scaleMode,
+      )
       const { field, transferables } = prepareTransferableField(result.field)
       workerScope.postMessage(
         {
@@ -111,6 +115,7 @@ workerScope.onmessage = (event: MessageEvent<WorkerComputeRequest>) => {
         request.payload.point,
         request.payload.criteria,
         request.payload.dataCoverage,
+        request.payload.scaleMode,
       )
       workerScope.postMessage({
         type: 'POINT_ANALYZED',

@@ -22,13 +22,19 @@ import {
   getLegendLabels,
   getMapControlTooltips,
 } from './domain/i18n'
-import { buildCustomRegionCity, findCityById, searchLocationQuery } from './domain/location'
+import {
+  buildCustomRegionCity,
+  findCityById,
+  reverseGeocodeBounds,
+  searchLocationQuery,
+} from './domain/location'
 import { createScoringClient, type ScoringClient } from './domain/scoringClient'
 import type {
   AppLanguage,
   BasemapStyle,
   CheckpointScore,
   CityConfig,
+  CountryCode,
   Criterion,
   CriterionId,
   EvaluationProfileId,
@@ -41,6 +47,7 @@ import type {
   PoiCategory,
   PointAnalysis,
   SavedSite,
+  ScoreScaleMode,
   ThemeMode,
 } from './domain/types'
 import { parseUrlState, syncUrlState } from './domain/urlState'
@@ -55,6 +62,28 @@ type ToastNotice = {
   id: number
   message: string
   tone: 'neutral' | 'error'
+}
+
+type ResolvedRegionMeta = {
+  boundsKey: string
+  city: string
+  state: string
+  countryCode: CountryCode
+}
+
+const DIRECTIONAL_SUFFIX_RE = /\b(Center|North|South|East|West)$/i
+
+function regionBoundsKey(bounds: MapBounds): string {
+  return `${bounds.south.toFixed(4)},${bounds.west.toFixed(4)},${bounds.north.toFixed(4)},${bounds.east.toFixed(4)}`
+}
+
+function renameCustomCheckpoint(name: string, placeName: string): string {
+  const trimmed = name.trim()
+  const match = trimmed.match(DIRECTIONAL_SUFFIX_RE)
+  if (match) {
+    return `${placeName} ${match[1]}`
+  }
+  return trimmed
 }
 
 function buildCriteriaForProfile(profileId: EvaluationProfileId): Criterion[] {
@@ -105,7 +134,7 @@ function readInitialTheme(urlTheme?: ThemeMode): ThemeMode {
       // Ignore storage access errors
     }
   }
-  return 'light'
+  return 'dark'
 }
 
 function readInitialMobile(): boolean {
@@ -140,6 +169,7 @@ export default function App() {
   // Core location & map view state
   const [baseCity, setBaseCity] = useState<CityConfig>(initialPresetCity)
   const [selectedRegionBounds, setSelectedRegionBounds] = useState<MapBounds | null>(null)
+  const [resolvedRegionMeta, setResolvedRegionMeta] = useState<ResolvedRegionMeta | null>(null)
   const [draftRegionBounds, setDraftRegionBounds] = useState<MapBounds | null>(null)
   const [isRegionSelectMode, setIsRegionSelectMode] = useState(false)
   const [selectedPoint, setSelectedPoint] = useState<LatLng>(() =>
@@ -170,6 +200,7 @@ export default function App() {
 
   // Scoring, layer & display state
   const [layerMode, setLayerMode] = useState<LayerMode>(initialUrl.layer ?? 'suitability')
+  const [scaleMode, setScaleMode] = useState<ScoreScaleMode>(initialUrl.scale ?? 'relative')
   const [activeProfileId, setActiveProfileId] = useState<EvaluationProfileId | null>(
     initialProfileId,
   )
@@ -186,9 +217,9 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => readInitialTheme(initialUrl.theme))
   const [basemap, setBasemap] = useState<BasemapStyle>('clean')
 
-  // Chrome & mobile state
+  // Chrome & mobile state (map-first: desktop left drawer starts closed so >84% of map is open)
   const [isMobile, setIsMobile] = useState<boolean>(readInitialMobile)
-  const [isDrawerOpen, setIsDrawerOpen] = useState(true)
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [isInspectorOpen, setIsInspectorOpen] = useState(true)
   const [sheetDetent, setSheetDetent] = useState<SheetDetent>('peek')
   const [mobileSheetTab, setMobileSheetTab] = useState<MobileSheetTab>('point')
@@ -211,8 +242,10 @@ export default function App() {
   const buildSeqRef = useRef(0)
   const mixSeqRef = useRef(0)
   const analyzeSeqRef = useRef(0)
+  const suppressedAnalyzePointRef = useRef<LatLng | null>(null)
   const flySeqRef = useRef(initialUrl.lat !== undefined ? 1 : 0)
   const searchAbortRef = useRef<AbortController | null>(null)
+  const revGeoAbortRef = useRef<AbortController | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const preSearchDetentRef = useRef<SheetDetent>('peek')
   const urlSyncTimerRef = useRef<number | null>(null)
@@ -224,6 +257,29 @@ export default function App() {
         : baseCity,
     [baseCity, selectedRegionBounds],
   )
+
+  const activeRegionKey = selectedRegionBounds ? regionBoundsKey(selectedRegionBounds) : null
+
+  // Display-enriched city for TopSearchBar / Inspector / Top Areas without re-triggering data fetch
+  const displayCity = useMemo(() => {
+    if (
+      !selectedRegionBounds ||
+      !resolvedRegionMeta ||
+      resolvedRegionMeta.boundsKey !== activeRegionKey
+    ) {
+      return activeCity
+    }
+    return {
+      ...activeCity,
+      city: resolvedRegionMeta.city,
+      state: resolvedRegionMeta.state,
+      countryCode: resolvedRegionMeta.countryCode,
+      checkpoints: activeCity.checkpoints.map((cp) => ({
+        ...cp,
+        name: renameCustomCheckpoint(cp.name, resolvedRegionMeta.city),
+      })),
+    }
+  }, [activeCity, activeRegionKey, resolvedRegionMeta, selectedRegionBounds])
 
   const copy = useMemo(() => getCopy(language), [language])
   const zoneData = useZoneData(activeCity)
@@ -246,6 +302,7 @@ export default function App() {
 
   const effectiveCriteriaRef = useRef(effectiveCriteria)
   const selectedPointRef = useRef(selectedPoint)
+  const scaleModeRef = useRef(scaleMode)
 
   const dataCoverage = useMemo(() => {
     let score = 0.25
@@ -271,7 +328,8 @@ export default function App() {
     effectiveCriteriaRef.current = effectiveCriteria
     selectedPointRef.current = selectedPoint
     dataCoverageRef.current = dataCoverage
-  }, [dataCoverage, effectiveCriteria, selectedPoint])
+    scaleModeRef.current = scaleMode
+  }, [dataCoverage, effectiveCriteria, scaleMode, selectedPoint])
 
   const getOrCreateScoringClient = useCallback((): ScoringClient => {
     if (!scoringClientRef.current) {
@@ -383,6 +441,7 @@ export default function App() {
   useEffect(() => {
     return () => {
       searchAbortRef.current?.abort()
+      revGeoAbortRef.current?.abort()
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current)
       if (urlSyncTimerRef.current !== null) window.clearTimeout(urlSyncTimerRef.current)
     }
@@ -403,15 +462,21 @@ export default function App() {
   }, [zoneData.pois])
 
   const analyzeSelectedPointNow = useCallback(
-    (point: LatLng, criteriaToUse: Criterion[], coverage: number) => {
+    (point: LatLng, criteriaToUse: Criterion[], coverage: number, scale: ScoreScaleMode) => {
       const client = scoringClientRef.current
       if (!client || !hasBuiltFieldRef.current) return
       const seq = ++analyzeSeqRef.current
       client
-        .analyzePoint(point, criteriaToUse, coverage)
+        .analyzePoint(point, criteriaToUse, coverage, scale)
         .then((analysis) => {
-          if (analyzeSeqRef.current === seq) {
-            setSelectedAnalysis(analysis)
+          if (analyzeSeqRef.current !== seq) return
+          setSelectedAnalysis(analysis)
+          if (
+            analysis.snappedFrom &&
+            approxDistanceMeters(selectedPointRef.current, analysis.point) > 1
+          ) {
+            suppressedAnalyzePointRef.current = analysis.point
+            setSelectedPoint(analysis.point)
           }
         })
         .catch(() => {
@@ -456,6 +521,7 @@ export default function App() {
         residentialSeedGrid: zoneData.residentialSeedGrid,
         buildingDataMode: zoneData.buildingDataMode,
         dataCoverage: dataCoverageRef.current,
+        scaleMode: scaleModeRef.current,
       })
       .then((result) => {
         if (buildSeqRef.current !== seq) return
@@ -467,6 +533,7 @@ export default function App() {
           selectedPointRef.current,
           effectiveCriteriaRef.current,
           dataCoverageRef.current,
+          scaleModeRef.current,
         )
       })
       .catch(() => {
@@ -493,29 +560,49 @@ export default function App() {
     zoneData.trafficSegments,
   ])
 
-  // 2. Fast off-thread mixField when criteria weights/toggles change (<10ms, zero spatial rebuild!)
+  // 2. Fast off-thread mixField when criteria weights/toggles or scaleMode change (<5ms, zero spatial rebuild!)
   useEffect(() => {
     const client = scoringClientRef.current
     if (!client || !hasBuiltFieldRef.current) return
 
     const seq = ++mixSeqRef.current
     client
-      .mixField(effectiveCriteria, activeCity.checkpoints)
+      .mixField(effectiveCriteria, activeCity.checkpoints, scaleMode)
       .then((result) => {
         if (mixSeqRef.current !== seq) return
         setField(result.field)
         setCheckpointScores(result.checkpointScores)
-        analyzeSelectedPointNow(selectedPointRef.current, effectiveCriteria, dataCoverageRef.current)
+        analyzeSelectedPointNow(
+          selectedPointRef.current,
+          effectiveCriteria,
+          dataCoverageRef.current,
+          scaleMode,
+        )
       })
       .catch(() => {
         // Superseded by newer slider tick
       })
-  }, [activeCity.checkpoints, analyzeSelectedPointNow, effectiveCriteria])
+  }, [activeCity.checkpoints, analyzeSelectedPointNow, effectiveCriteria, scaleMode])
 
-  // 3. Re-analyze selected point when coordinates change
+  // 3. Re-analyze selected point when coordinates change (skip loop when synced from residential snap)
   useEffect(() => {
     if (!hasBuiltFieldRef.current) return
-    analyzeSelectedPointNow(selectedPoint, effectiveCriteriaRef.current, dataCoverageRef.current)
+    const suppressed = suppressedAnalyzePointRef.current
+    if (
+      suppressed &&
+      suppressed.lat === selectedPoint.lat &&
+      suppressed.lng === selectedPoint.lng
+    ) {
+      suppressedAnalyzePointRef.current = null
+      return
+    }
+    suppressedAnalyzePointRef.current = null
+    analyzeSelectedPointNow(
+      selectedPoint,
+      effectiveCriteriaRef.current,
+      dataCoverageRef.current,
+      scaleModeRef.current,
+    )
   }, [analyzeSelectedPointNow, selectedPoint])
 
   // Sync URL query params cleanly (debounced for map pan/zoom)
@@ -538,6 +625,7 @@ export default function App() {
         grid: cellSizeMeters,
         lang: language,
         theme,
+        scale: scaleMode,
       })
     }, 260)
 
@@ -554,6 +642,7 @@ export default function App() {
     language,
     layerMode,
     mapSnapshot,
+    scaleMode,
     selectedPoint,
     theme,
   ])
@@ -566,6 +655,8 @@ export default function App() {
   // Location switching & unified search
   const applyNewCity = useCallback(
     (nextCity: CityConfig) => {
+      revGeoAbortRef.current?.abort()
+      setResolvedRegionMeta(null)
       setBaseCity(nextCity)
       setSelectedRegionBounds(null)
       setDraftRegionBounds(null)
@@ -682,6 +773,9 @@ export default function App() {
   }, [copy.status.drawHint, isMobile, showToast])
 
   const handleSelectRegion = useCallback((bounds: MapBounds) => {
+    revGeoAbortRef.current?.abort()
+    const boundsKey = regionBoundsKey(bounds)
+    setResolvedRegionMeta(null)
     setSelectedRegionBounds(bounds)
     setDraftRegionBounds(null)
     setIsRegionSelectMode(false)
@@ -689,9 +783,28 @@ export default function App() {
       lat: (bounds.south + bounds.north) / 2,
       lng: (bounds.west + bounds.east) / 2,
     })
+
+    // Resolve real place name asynchronously without re-triggering data fetch
+    const controller = new AbortController()
+    revGeoAbortRef.current = controller
+    reverseGeocodeBounds(bounds, controller.signal)
+      .then((place) => {
+        if (controller.signal.aborted || !place) return
+        setResolvedRegionMeta({
+          boundsKey,
+          city: place.city,
+          state: place.state,
+          countryCode: place.countryCode,
+        })
+      })
+      .catch(() => {
+        // Keep clean neutral fallback label if reverse geocoder unavailable
+      })
   }, [])
 
   const handleClearRegion = useCallback(() => {
+    revGeoAbortRef.current?.abort()
+    setResolvedRegionMeta(null)
     setSelectedRegionBounds(null)
     setDraftRegionBounds(null)
     setIsRegionSelectMode(false)
@@ -699,10 +812,25 @@ export default function App() {
     setRecenterSeq((seq) => seq + 1)
   }, [baseCity.center])
 
+  // Display checkpoints with reverse-geocoded place prefix when available
+  const displayedCheckpointScores = useMemo(() => {
+    if (
+      !selectedRegionBounds ||
+      !resolvedRegionMeta ||
+      resolvedRegionMeta.boundsKey !== activeRegionKey
+    ) {
+      return checkpointScores
+    }
+    return checkpointScores.map((cp) => ({
+      ...cp,
+      name: renameCustomCheckpoint(cp.name, resolvedRegionMeta.city),
+    }))
+  }, [activeRegionKey, checkpointScores, resolvedRegionMeta, selectedRegionBounds])
+
   // Pinned sites management
   const areaTitle = useMemo(
-    () => resolveAreaTitle(selectedPoint, activeCity),
-    [activeCity, selectedPoint],
+    () => resolveAreaTitle(selectedPoint, displayCity),
+    [displayCity, selectedPoint],
   )
 
   const matchingPin = useMemo(
@@ -746,10 +874,11 @@ export default function App() {
     if (!selectedAnalysis) return
     const payload = {
       exportedAt: new Date().toISOString(),
-      city: formatCityDisplay(activeCity),
+      city: formatCityDisplay(displayCity),
       area: areaTitle,
       coordinates: selectedPoint,
       score: Math.round(selectedAnalysis.score),
+      scaleMode,
       band: formatBandLabel(selectedAnalysis.bandId, language),
       verdict: formatVerdict(selectedAnalysis, language),
       riskScore: Math.round(selectedAnalysis.riskScore),
@@ -770,7 +899,7 @@ export default function App() {
 
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
-    const slug = `${activeCity.city}-${areaTitle}`
+    const slug = `${displayCity.city}-${areaTitle}`
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
@@ -783,11 +912,12 @@ export default function App() {
     URL.revokeObjectURL(url)
     showToast(copy.inspector.exportedToast, 'neutral', 2600)
   }, [
-    activeCity,
     areaTitle,
     copy.inspector.exportedToast,
+    displayCity,
     effectiveCriteria,
     language,
+    scaleMode,
     selectedAnalysis,
     selectedPoint,
     showToast,
@@ -851,7 +981,8 @@ export default function App() {
   const settingsProps = {
     criteria,
     activeProfileId,
-    checkpointScores,
+    scaleMode,
+    checkpointScores: displayedCheckpointScores,
     cellSizeMeters,
     overlayOpacity,
     showOverlay,
@@ -865,8 +996,12 @@ export default function App() {
     loadStages: zoneData.loadStages,
     isRefreshing: zoneData.isRefreshing || zoneData.isLoading,
     language,
+    theme,
+    basemap,
+    isMobile,
     onSelectProfile: handleSelectProfile,
     onResetProfile: handleResetProfile,
+    onChangeScaleMode: setScaleMode,
     onUpdateCriterionWeight: handleUpdateCriterionWeight,
     onToggleCriterion: handleToggleCriterion,
     onJumpToCheckpoint: handleJumpToCheckpoint,
@@ -877,6 +1012,9 @@ export default function App() {
     onToggleRegionSelect: handleToggleRegionSelect,
     onClearRegion: handleClearRegion,
     onRefreshData: zoneData.refresh,
+    onChangeTheme: setTheme,
+    onChangeLanguage: setLanguage,
+    onChangeBasemap: setBasemap,
   }
 
   const inspectorProps = {
@@ -898,12 +1036,12 @@ export default function App() {
   const sheetPeekOffset = isMobile
     ? isSearchFocused
       ? '12px'
-      : 'calc(94px + env(safe-area-inset-bottom))'
+      : 'calc(92px + env(safe-area-inset-bottom))'
     : '0px'
   const mobileBottomFloor = isMobile
     ? isSearchFocused
       ? '12px'
-      : 'calc(94px + env(safe-area-inset-bottom))'
+      : 'calc(92px + env(safe-area-inset-bottom))'
     : '0px'
 
   // Single non-shifting toast slot (user feedback OR data fallback/error)
@@ -986,10 +1124,11 @@ export default function App() {
         </div>
       )}
 
-      {/* Floating Top Command Bar (Desktop single row / Mobile compact 2-row) */}
+      {/* Floating Top Command Bar (Desktop sleek capsule / Mobile compact 2-row) */}
       <TopSearchBar
-        city={activeCity}
+        city={displayCity}
         layerMode={layerMode}
+        activeProfileId={activeProfileId}
         language={language}
         isMobile={isMobile}
         isDrawerOpen={isMobile ? mobileSheetTab === 'filters' && sheetDetent !== 'peek' : isDrawerOpen}

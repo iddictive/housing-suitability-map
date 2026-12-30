@@ -5,6 +5,7 @@ import type {
   Criterion,
   LatLng,
   PointAnalysis,
+  ScoreScaleMode,
   ScoringClientResult,
   WorkerComputeRequest,
   WorkerComputeResponse,
@@ -25,6 +26,7 @@ type QueuedFieldJob =
       kind: 'MIX_FIELD'
       criteria: Criterion[]
       checkpoints: CityCheckpoint[]
+      scaleMode?: ScoreScaleMode
       resolvers: Array<PendingResolver<ScoringClientResult>>
     }
 
@@ -32,6 +34,7 @@ type QueuedPointJob = {
   point: LatLng
   criteria: Criterion[]
   dataCoverage: number
+  scaleMode?: ScoreScaleMode
   resolvers: Array<PendingResolver<PointAnalysis>>
 }
 
@@ -190,7 +193,11 @@ export class ScoringClient {
         : {
             type: 'MIX_FIELD',
             jobId,
-            payload: { criteria: job.criteria, checkpoints: job.checkpoints },
+            payload: {
+              criteria: job.criteria,
+              checkpoints: job.checkpoints,
+              scaleMode: job.scaleMode,
+            },
           }
 
     this.worker.postMessage(request)
@@ -225,6 +232,7 @@ export class ScoringClient {
         point: job.point,
         criteria: job.criteria,
         dataCoverage: job.dataCoverage,
+        scaleMode: job.scaleMode,
       },
     } satisfies WorkerComputeRequest)
   }
@@ -237,7 +245,7 @@ export class ScoringClient {
         const result =
           job.kind === 'BUILD_FIELD'
             ? engine.buildField(job.payload)
-            : engine.mixField(job.criteria, job.checkpoints)
+            : engine.mixField(job.criteria, job.checkpoints, job.scaleMode)
         this.hasBuiltField = true
         for (let i = 0; i < job.resolvers.length; i += 1) {
           job.resolvers[i].resolve(result)
@@ -256,7 +264,12 @@ export class ScoringClient {
     queueMicrotask(() => {
       if (this.disposed) return
       try {
-        const analysis = engine.analyzePoint(job.point, job.criteria, job.dataCoverage)
+        const analysis = engine.analyzePoint(
+          job.point,
+          job.criteria,
+          job.dataCoverage,
+          job.scaleMode,
+        )
         for (let i = 0; i < job.resolvers.length; i += 1) {
           job.resolvers[i].resolve(analysis)
         }
@@ -290,7 +303,11 @@ export class ScoringClient {
     })
   }
 
-  mixField(criteria: Criterion[], checkpoints: CityCheckpoint[]): Promise<ScoringClientResult> {
+  mixField(
+    criteria: Criterion[],
+    checkpoints: CityCheckpoint[],
+    scaleMode?: ScoreScaleMode,
+  ): Promise<ScoringClientResult> {
     if (this.disposed) {
       return Promise.reject(new Error('ScoringClient disposed'))
     }
@@ -299,12 +316,13 @@ export class ScoringClient {
       const resolver: PendingResolver<ScoringClientResult> = { resolve, reject }
 
       if (this.queuedFieldJob?.kind === 'BUILD_FIELD') {
-        // Keep the pending BUILD_FIELD (with updated criteria) instead of downgrading it to MIX_FIELD
+        // Keep the pending BUILD_FIELD (with updated criteria/scaleMode) instead of downgrading it to MIX_FIELD
         this.queuedFieldJob = {
           kind: 'BUILD_FIELD',
           payload: {
             ...this.queuedFieldJob.payload,
             criteria,
+            ...(scaleMode ? { scaleMode } : {}),
           },
           resolvers: [...this.queuedFieldJob.resolvers, resolver],
         }
@@ -314,6 +332,7 @@ export class ScoringClient {
           kind: 'MIX_FIELD',
           criteria,
           checkpoints,
+          scaleMode,
           resolvers: [...previousResolvers, resolver],
         }
       }
@@ -328,6 +347,7 @@ export class ScoringClient {
     point: LatLng,
     criteria: Criterion[],
     dataCoverage: number,
+    scaleMode?: ScoreScaleMode,
   ): Promise<PointAnalysis> {
     if (this.disposed) {
       return Promise.reject(new Error('ScoringClient disposed'))
@@ -340,6 +360,7 @@ export class ScoringClient {
         point,
         criteria,
         dataCoverage,
+        scaleMode,
         resolvers: [...previousResolvers, resolver],
       }
 

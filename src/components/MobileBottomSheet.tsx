@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Download, Pin } from 'lucide-react'
-import { formatCoords, formatVerdict, getCopy } from '../domain/i18n'
+import { formatCoords, formatSnappedNote, formatVerdict, getCopy } from '../domain/i18n'
 import type { AppLanguage, LatLng, PointAnalysis } from '../domain/types'
 
 function scoreTextToken(score: number): string {
@@ -156,7 +156,11 @@ export function MobileBottomSheet({
     }
   }
 
-  const verdictLine = analysis ? formatVerdict(analysis, language) : formatCoords(selectedPoint)
+  const verdictLine = analysis
+    ? analysis.snappedFrom
+      ? formatSnappedNote(analysis.snappedFrom.distanceMeters, language)
+      : formatVerdict(analysis, language)
+    : formatCoords(selectedPoint)
 
   return (
     <section

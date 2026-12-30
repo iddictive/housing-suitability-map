@@ -7,6 +7,7 @@ import {
 import { boundsCachePart, cachedRequest } from './apiCache'
 import {
   boundsContainPoint,
+  boundsIntersect,
   centerForBounds,
   genericCityCheckpoints,
   limitBoundsAroundCenter,
@@ -789,24 +790,151 @@ export async function searchLocationQuery(
   return cityConfigFromNominatimPlace(chosen, fallbackLabel, 'custom', false)
 }
 
+type NominatimReverseResponse = {
+  display_name?: string
+  address?: Record<string, string | undefined>
+}
+
+export async function reverseGeocodeBounds(
+  bounds: MapBounds,
+  signal?: AbortSignal,
+): Promise<{ city: string; state: string; countryCode: CountryCode } | null> {
+  const center = centerForBounds(bounds)
+  const cacheKey = `revgeo-v1:${center.lat.toFixed(3)},${center.lng.toFixed(3)}`
+
+  return cachedRequest<{ city: string; state: string; countryCode: CountryCode } | null>(
+    cacheKey,
+    async () => {
+      // 1. Primary: Nominatim reverse geocode
+      try {
+        const params = new URLSearchParams({
+          format: 'jsonv2',
+          lat: center.lat.toFixed(5),
+          lon: center.lng.toFixed(5),
+          zoom: '12',
+          addressdetails: '1',
+        })
+        const response = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?${params.toString()}`,
+          {
+            headers: { Accept: 'application/json' },
+            signal,
+          },
+        )
+
+        if (response.ok) {
+          const data = (await response.json()) as NominatimReverseResponse
+          const addr = data.address
+          if (addr) {
+            const locality =
+              addr.city ||
+              addr.town ||
+              addr.village ||
+              addr.municipality ||
+              addr.borough ||
+              addr.suburb ||
+              addr.county
+            if (locality) {
+              const { countryCode, state } = resolveRegionFromAddress(addr)
+              return { city: locality, state, countryCode }
+            }
+          }
+        }
+      } catch (error) {
+        if (signal?.aborted) {
+          throw error
+        }
+      }
+
+      // 2. Fallback: Photon reverse geocode
+      try {
+        const params = new URLSearchParams({
+          lat: center.lat.toFixed(5),
+          lon: center.lng.toFixed(5),
+        })
+        const response = await fetch(`https://photon.komoot.io/reverse?${params.toString()}`, {
+          headers: { Accept: 'application/json' },
+          signal,
+        })
+
+        if (response.ok) {
+          const data = (await response.json()) as { features?: PhotonFeature[] }
+          const props = data.features?.[0]?.properties
+          if (props) {
+            const locality = props.city || props.town || props.name
+            if (locality) {
+              const { countryCode, state } = resolveRegionFromAddress({
+                state: props.state,
+                country_code: props.countrycode?.toLowerCase(),
+              })
+              return { city: locality, state, countryCode }
+            }
+          }
+        }
+      } catch (error) {
+        if (signal?.aborted) {
+          throw error
+        }
+      }
+
+      return null
+    },
+  )
+}
+
 export function buildCustomRegionCity(baseCity: CityConfig, bounds: MapBounds): CityConfig {
   const center = centerForBounds(bounds)
-  const baseLabel = baseCity.city.startsWith('Area ')
-    ? baseCity.city.replace(/^Area\s+/, '')
-    : baseCity.city.startsWith('Region ')
-      ? baseCity.city.replace(/^Region\s+/, '')
-      : baseCity.city
-  const label = `${titleCasePlaceName(baseLabel)} area`
+  const overlapsBase = boundsIntersect(baseCity.bounds, bounds)
+
+  if (!overlapsBase) {
+    const latSpan = bounds.north - bounds.south
+    const lngSpan = bounds.east - bounds.west
+    return {
+      id: `region-area-${boundsCachePart(bounds)}`,
+      countryCode: 'global',
+      state: '',
+      city: 'Selected area',
+      bounds,
+      center,
+      scoreCenter: center,
+      checkpoints: [
+        { name: 'Center', ...center },
+        { name: 'North', lat: center.lat + latSpan * 0.22, lng: center.lng },
+        { name: 'South', lat: center.lat - latSpan * 0.22, lng: center.lng },
+        { name: 'East', lat: center.lat, lng: center.lng + lngSpan * 0.22 },
+        { name: 'West', lat: center.lat, lng: center.lng - lngSpan * 0.22 },
+      ],
+      isCustomSelection: true,
+    }
+  }
+
+  const baseLabel = baseCity.city
+    .replace(/^Area\s+/i, '')
+    .replace(/^Region\s+/i, '')
+    .replace(/\s+area$/i, '')
+    .trim()
+  const cleanBase = baseLabel && baseLabel.toLowerCase() !== 'selected' ? titleCasePlaceName(baseLabel) : ''
+  const label = cleanBase ? `${cleanBase} area` : 'Selected area'
+  const baseScoreCenter = baseCity.scoreCenter ?? baseCity.center
+  const keepBaseCenter = boundsContainPoint(baseCity.bounds, center)
 
   return {
-    id: `region-${baseCity.state.toLowerCase()}-${boundsCachePart(bounds)}`,
+    id: `region-${(baseCity.state || 'area').toLowerCase()}-${boundsCachePart(bounds)}`,
     countryCode: baseCity.countryCode,
     state: baseCity.state,
     city: label,
     bounds,
     center,
-    scoreCenter: baseCity.scoreCenter ?? baseCity.center,
-    checkpoints: genericCityCheckpoints(baseLabel, bounds, center),
+    scoreCenter: keepBaseCenter ? baseScoreCenter : center,
+    checkpoints: cleanBase
+      ? genericCityCheckpoints(cleanBase, bounds, center)
+      : [
+          { name: 'Center', ...center },
+          { name: 'North', lat: center.lat + (bounds.north - bounds.south) * 0.22, lng: center.lng },
+          { name: 'South', lat: center.lat - (bounds.north - bounds.south) * 0.22, lng: center.lng },
+          { name: 'East', lat: center.lat, lng: center.lng + (bounds.east - bounds.west) * 0.22 },
+          { name: 'West', lat: center.lat, lng: center.lng - (bounds.east - bounds.west) * 0.22 },
+        ],
     isCustomSelection: true,
   }
 }

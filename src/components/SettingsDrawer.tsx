@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
   Building2,
+  Check,
   ChevronDown,
   Info,
   RefreshCw,
@@ -26,6 +27,7 @@ import {
 } from '../domain/i18n'
 import type {
   AppLanguage,
+  BasemapStyle,
   CheckpointScore,
   CrimeDataMode,
   Criterion,
@@ -35,11 +37,14 @@ import type {
   LoadStage,
   LoadStageId,
   RegistryDataMode,
+  ScoreScaleMode,
+  ThemeMode,
 } from '../domain/types'
 
 export type SettingsContentProps = {
   criteria: Criterion[]
   activeProfileId: EvaluationProfileId | null
+  scaleMode: ScoreScaleMode
   checkpointScores: CheckpointScore[]
   cellSizeMeters: number
   overlayOpacity: number
@@ -54,8 +59,12 @@ export type SettingsContentProps = {
   loadStages: Record<LoadStageId, LoadStage>
   isRefreshing: boolean
   language: AppLanguage
+  theme: ThemeMode
+  basemap: BasemapStyle
+  isMobile: boolean
   onSelectProfile: (id: EvaluationProfileId) => void
   onResetProfile: () => void
+  onChangeScaleMode: (mode: ScoreScaleMode) => void
   onUpdateCriterionWeight: (id: CriterionId, weight: number) => void
   onToggleCriterion: (id: CriterionId) => void
   onJumpToCheckpoint: (checkpoint: CheckpointScore) => void
@@ -66,6 +75,9 @@ export type SettingsContentProps = {
   onToggleRegionSelect: () => void
   onClearRegion: () => void
   onRefreshData: () => void
+  onChangeTheme: (theme: ThemeMode) => void
+  onChangeLanguage: (lang: AppLanguage) => void
+  onChangeBasemap: (basemap: BasemapStyle) => void
 }
 
 const CRITERION_ICONS: Record<CriterionId, typeof TreePine> = {
@@ -96,6 +108,7 @@ function growthTextToken(value: number): string {
 export function SettingsContent({
   criteria,
   activeProfileId,
+  scaleMode,
   checkpointScores,
   cellSizeMeters,
   overlayOpacity,
@@ -110,8 +123,12 @@ export function SettingsContent({
   loadStages,
   isRefreshing,
   language,
+  theme,
+  basemap,
+  isMobile,
   onSelectProfile,
   onResetProfile,
+  onChangeScaleMode,
   onUpdateCriterionWeight,
   onToggleCriterion,
   onJumpToCheckpoint,
@@ -122,6 +139,9 @@ export function SettingsContent({
   onToggleRegionSelect,
   onClearRegion,
   onRefreshData,
+  onChangeTheme,
+  onChangeLanguage,
+  onChangeBasemap,
 }: SettingsContentProps) {
   const copy = getCopy(language)
   const [areaTab, setAreaTab] = useState<'strong' | 'growth'>('strong')
@@ -190,6 +210,31 @@ export function SettingsContent({
             )
           })}
         </div>
+
+        {/* Score scale mode: Relative (robust p5-p95 spread) | Absolute (universal rubric) */}
+        <div className="drawer-section-head scale-mode-row">
+          <span className="drawer-section-title">{copy.drawer.scale}</span>
+          <div className="compact-segmented" role="radiogroup" aria-label={copy.drawer.scale}>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={scaleMode === 'relative'}
+              className={`compact-segment-btn${scaleMode === 'relative' ? ' is-active' : ''}`}
+              onClick={() => onChangeScaleMode('relative')}
+            >
+              {copy.drawer.scaleRelative}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={scaleMode === 'absolute'}
+              className={`compact-segment-btn${scaleMode === 'absolute' ? ' is-active' : ''}`}
+              onClick={() => onChangeScaleMode('absolute')}
+            >
+              {copy.drawer.scaleAbsolute}
+            </button>
+          </div>
+        </div>
       </section>
 
       {/* Criteria Weights */}
@@ -209,25 +254,21 @@ export function SettingsContent({
                 className={`criterion-row${criterion.enabled ? '' : ' is-disabled'}`}
               >
                 <div className="criterion-top">
-                  <span className="criterion-name-wrap">
-                    <Icon size={15} className="criterion-icon" aria-hidden="true" />
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={criterion.enabled}
+                    aria-label={label}
+                    className={`criterion-toggle-btn${criterion.enabled ? ' is-on' : ''}`}
+                    onClick={() => onToggleCriterion(criterion.id)}
+                  >
+                    <span className="criterion-check-indicator" aria-hidden="true">
+                      {criterion.enabled && <Check size={10} strokeWidth={2.6} />}
+                    </span>
+                    <Icon size={13.5} className="criterion-icon" aria-hidden="true" />
                     <span className="criterion-label">{label}</span>
-                  </span>
-                  <div className="criterion-controls-right">
-                    <span className="criterion-weight tabular-num">{weight}</span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={criterion.enabled}
-                      aria-label={label}
-                      className={`toggle-switch${criterion.enabled ? ' is-on' : ''}`}
-                      onClick={() => onToggleCriterion(criterion.id)}
-                    >
-                      <span className="toggle-switch-track">
-                        <span className="toggle-switch-knob" />
-                      </span>
-                    </button>
-                  </div>
+                  </button>
+                  <span className="criterion-weight tabular-num">{weight}</span>
                 </div>
 
                 <div className="slider-wrap">
@@ -412,6 +453,83 @@ export function SettingsContent({
                 </span>
               </button>
             </div>
+
+            {/* Mobile-accessible Display Preferences (removed from mobile map corner to declutter) */}
+            {isMobile && (
+              <div className="advanced-block">
+                <div className="switch-row">
+                  <span className="advanced-label">{copy.drawer.theme}</span>
+                  <div className="compact-segmented" role="radiogroup" aria-label={copy.drawer.theme}>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={theme === 'dark'}
+                      className={`compact-segment-btn${theme === 'dark' ? ' is-active' : ''}`}
+                      onClick={() => onChangeTheme('dark')}
+                    >
+                      {copy.drawer.themeDark}
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={theme === 'light'}
+                      className={`compact-segment-btn${theme === 'light' ? ' is-active' : ''}`}
+                      onClick={() => onChangeTheme('light')}
+                    >
+                      {copy.drawer.themeLight}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="switch-row">
+                  <span className="advanced-label">{copy.drawer.language}</span>
+                  <div className="compact-segmented" role="radiogroup" aria-label={copy.drawer.language}>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={language === 'en'}
+                      className={`compact-segment-btn${language === 'en' ? ' is-active' : ''}`}
+                      onClick={() => onChangeLanguage('en')}
+                    >
+                      EN
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={language === 'ru'}
+                      className={`compact-segment-btn${language === 'ru' ? ' is-active' : ''}`}
+                      onClick={() => onChangeLanguage('ru')}
+                    >
+                      RU
+                    </button>
+                  </div>
+                </div>
+
+                <div className="switch-row">
+                  <span className="advanced-label">{copy.drawer.basemap}</span>
+                  <div className="compact-segmented" role="radiogroup" aria-label={copy.drawer.basemap}>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={basemap === 'clean'}
+                      className={`compact-segment-btn${basemap === 'clean' ? ' is-active' : ''}`}
+                      onClick={() => onChangeBasemap('clean')}
+                    >
+                      {copy.drawer.basemapClean}
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={basemap === 'osm'}
+                      className={`compact-segment-btn${basemap === 'osm' ? ' is-active' : ''}`}
+                      onClick={() => onChangeBasemap('osm')}
+                    >
+                      {copy.drawer.basemapOsm}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Draw custom area / Clear */}
             <div className="advanced-actions-row">

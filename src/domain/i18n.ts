@@ -32,6 +32,7 @@ export type AppCopy = {
     searchError: string
     filtersToggleShow: string
     filtersToggleHide: string
+    customProfile: string
   }
   layers: Record<LayerMode, string>
   layersAriaLabel: string
@@ -39,6 +40,9 @@ export type AppCopy = {
     title: string
     profile: string
     reset: string
+    scale: string
+    scaleRelative: string
+    scaleAbsolute: string
     criteria: string
     topAreas: string
     strong: string
@@ -58,6 +62,13 @@ export type AppCopy = {
     refreshing: string
     updatedAt: string
     customAreaActive: string
+    theme: string
+    themeDark: string
+    themeLight: string
+    language: string
+    basemap: string
+    basemapClean: string
+    basemapOsm: string
   }
   inspector: {
     title: string
@@ -157,6 +168,7 @@ const COPY: Record<AppLanguage, AppCopy> = {
       searchError: 'Search service unavailable',
       filtersToggleShow: 'Open settings',
       filtersToggleHide: 'Close settings',
+      customProfile: 'Custom',
     },
     layers: {
       suitability: 'Score',
@@ -168,6 +180,9 @@ const COPY: Record<AppLanguage, AppCopy> = {
       title: 'Map settings',
       profile: 'Profile',
       reset: 'Reset',
+      scale: 'Scale',
+      scaleRelative: 'Relative',
+      scaleAbsolute: 'Absolute',
       criteria: 'Criteria',
       topAreas: 'Top areas',
       strong: 'Strong',
@@ -187,6 +202,13 @@ const COPY: Record<AppLanguage, AppCopy> = {
       refreshing: 'Refreshing...',
       updatedAt: 'Updated',
       customAreaActive: 'Custom area',
+      theme: 'Theme',
+      themeDark: 'Dark',
+      themeLight: 'Light',
+      language: 'Language',
+      basemap: 'Basemap',
+      basemapClean: 'Clean',
+      basemapOsm: 'OSM',
     },
     inspector: {
       title: 'Point inspector',
@@ -349,6 +371,7 @@ const COPY: Record<AppLanguage, AppCopy> = {
       searchError: 'Сервис поиска недоступен',
       filtersToggleShow: 'Открыть настройки',
       filtersToggleHide: 'Закрыть настройки',
+      customProfile: 'Свой',
     },
     layers: {
       suitability: 'Оценка',
@@ -360,6 +383,9 @@ const COPY: Record<AppLanguage, AppCopy> = {
       title: 'Настройки карты',
       profile: 'Профиль',
       reset: 'Сброс',
+      scale: 'Шкала',
+      scaleRelative: 'Относит.',
+      scaleAbsolute: 'Абсолют.',
       criteria: 'Критерии',
       topAreas: 'Лучшие районы',
       strong: 'Сильные',
@@ -379,6 +405,13 @@ const COPY: Record<AppLanguage, AppCopy> = {
       refreshing: 'Обновление...',
       updatedAt: 'Обновлено',
       customAreaActive: 'Своя область',
+      theme: 'Тема',
+      themeDark: 'Темная',
+      themeLight: 'Светлая',
+      language: 'Язык',
+      basemap: 'Карта',
+      basemapClean: 'Чистая',
+      basemapOsm: 'OSM',
     },
     inspector: {
       title: 'Инспектор точки',
@@ -550,6 +583,11 @@ export function formatGridMeters(meters: number, lang: AppLanguage): string {
 
 export function formatCoords(point: LatLng): string {
   return `${point.lat.toFixed(4)}, ${point.lng.toFixed(4)}`
+}
+
+export function formatSnappedNote(distanceMeters: number, lang: AppLanguage): string {
+  const dist = formatDistance(distanceMeters, lang)
+  return lang === 'ru' ? `Ближайшее жильё, ${dist}` : `Nearest residential, ${dist}`
 }
 
 export function formatBandLabel(bandId: ScoreBandId, lang: AppLanguage): string {

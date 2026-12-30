@@ -120,10 +120,19 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
   const [refreshSeq, setRefreshSeq] = useState(0)
   const lastHandledRefreshSeqRef = useRef<number>(0)
   const latestStateRef = useRef<ZoneDataState>(state)
+  const targetBounds = city.dataBounds ?? city.bounds
+  const cityKey = `${city.id}:${boundsCachePart(targetBounds)}`
+  const cityRef = useRef<CityConfig>(city)
+  const boundsRef = useRef(targetBounds)
 
   useEffect(() => {
     latestStateRef.current = state
   }, [state])
+
+  useEffect(() => {
+    cityRef.current = city
+    boundsRef.current = targetBounds
+  }, [city, targetBounds])
 
   const refresh = useCallback(() => {
     setRefreshSeq((seq) => seq + 1)
@@ -133,10 +142,9 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
     setState((prev) => (prev.error ? { ...prev, error: null } : prev))
   }, [])
 
-  const targetBounds = city.dataBounds ?? city.bounds
-  const cityKey = `${city.id}:${boundsCachePart(targetBounds)}`
-
   useEffect(() => {
+    const activeCity = cityRef.current
+    const activeBounds = boundsRef.current
     const controller = new AbortController()
     const { signal } = controller
     const isExplicitRefresh = refreshSeq !== lastHandledRefreshSeqRef.current
@@ -178,7 +186,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
 
     const fetchBuildingsOnly = async (force: boolean) => {
       try {
-        const result = await fetchBuildingFootprints(signal, targetBounds, force)
+        const result = await fetchBuildingFootprints(signal, activeBounds, force)
         if (signal.aborted) return
 
         const snapshot: BuildingDataSnapshot = {
@@ -190,7 +198,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
           buildingIsCapped: result.isCapped,
         }
 
-        await writeZoneSnapshot('buildings', city, snapshot, targetBounds)
+        await writeZoneSnapshot('buildings', activeCity, snapshot, activeBounds)
         if (signal.aborted) return
 
         setState((prev) => ({
@@ -235,9 +243,9 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       fallbackMain: MainDataSnapshot | null,
       fallbackBuildings: BuildingDataSnapshot | null,
     ) => {
-      const wantCrime = supportsBostonCrimeData(city, targetBounds)
-      const wantTraffic = supportsMassDotTrafficData(city)
-      const wantRegistry = supportsLocalRegistryRiskData(city)
+      const wantCrime = supportsBostonCrimeData(activeCity, activeBounds)
+      const wantTraffic = supportsMassDotTrafficData(activeCity, activeBounds)
+      const wantRegistry = supportsLocalRegistryRiskData(activeCity, activeBounds)
 
       const initialStages: Record<LoadStageId, LoadStage> = {
         osm: { label: 'OSM', status: 'loading' },
@@ -281,7 +289,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
         }))
       }
 
-      const poisPromise = fetchPois(signal, targetBounds, force).then(
+      const poisPromise = fetchPois(signal, activeBounds, force).then(
         (pois) => {
           markProgress('osm', {
             label: 'OSM',
@@ -296,7 +304,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
         },
       )
 
-      const masksPromise = fetchNoiseAndLandMasks(signal, targetBounds, force).then(
+      const masksPromise = fetchNoiseAndLandMasks(signal, activeBounds, force).then(
         (masks) => {
           markProgress('noise', {
             label: 'Noise',
@@ -315,7 +323,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       )
 
       const crimePromise = wantCrime
-        ? fetchCrimeIncidents(signal, targetBounds, force).then(
+        ? fetchCrimeIncidents(signal, activeBounds, force).then(
             (incidents) => {
               markProgress('crime', {
                 label: 'Crime',
@@ -335,7 +343,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
           })
 
       const registryPromise = wantRegistry
-        ? fetchRegistryRiskPoints(signal, targetBounds, force).then(
+        ? fetchRegistryRiskPoints(signal, activeBounds, force).then(
             (points) => {
               markProgress('registry', {
                 label: 'Registry',
@@ -355,7 +363,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
           })
 
       const trafficPromise = wantTraffic
-        ? fetchTrafficSegments(signal, targetBounds, force).then(
+        ? fetchTrafficSegments(signal, activeBounds, force).then(
             (segments) => {
               markProgress('traffic', {
                 label: 'Traffic',
@@ -421,7 +429,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       const pois =
         poisRes.status === 'fulfilled'
           ? poisRes.value
-          : baseMain?.pois ?? (canServeFromBostonSeed(targetBounds) ? FALLBACK_POIS : [])
+          : baseMain?.pois ?? (canServeFromBostonSeed(activeBounds) ? FALLBACK_POIS : [])
 
       const noiseSegments =
         masksRes.status === 'fulfilled'
@@ -465,7 +473,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       const nowIso = new Date().toISOString()
 
       if (!allLiveFailed) {
-        await writeZoneSnapshot('main', city, mainSnapshot, targetBounds)
+        await writeZoneSnapshot('main', activeCity, mainSnapshot, activeBounds)
       }
 
       if (signal.aborted) return
@@ -515,8 +523,8 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
 
       // 2. Check fresh IndexedDB / in-memory snapshot (exact OR superset bounds hit!)
       const [cachedMain, cachedBuildings] = await Promise.all([
-        readZoneSnapshot<MainDataSnapshot>('main', city, targetBounds, { allowStale: false }),
-        readZoneSnapshot<BuildingDataSnapshot>('buildings', city, targetBounds, {
+        readZoneSnapshot<MainDataSnapshot>('main', activeCity, activeBounds, { allowStale: false }),
+        readZoneSnapshot<BuildingDataSnapshot>('buildings', activeCity, activeBounds, {
           allowStale: false,
         }),
       ])
@@ -526,11 +534,11 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       if (cachedMain && !cachedMain.isStale) {
         const slicedMain = cachedMain.isExact
           ? cachedMain.value
-          : sliceMainSnapshotToBounds(cachedMain.value, targetBounds)
+          : sliceMainSnapshotToBounds(cachedMain.value, activeBounds)
         const slicedBuildings = cachedBuildings
           ? cachedBuildings.isExact
             ? cachedBuildings.value
-            : sliceBuildingSnapshotToBounds(cachedBuildings.value, targetBounds)
+            : sliceBuildingSnapshotToBounds(cachedBuildings.value, activeBounds)
           : null
 
         applySnapshotState(
@@ -551,19 +559,19 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       }
 
       // 3. Zero-network instant cold start from precomputed Boston v2 seed
-      if (canServeFromBostonSeed(targetBounds)) {
+      if (canServeFromBostonSeed(activeBounds)) {
         const seed = await loadBostonSeedV2(signal)
         if (signal.aborted) return
 
         if (seed) {
           const isExactBoston =
-            boundsCachePart(targetBounds) === boundsCachePart(seed.bounds)
+            boundsCachePart(activeBounds) === boundsCachePart(seed.bounds)
           const main = isExactBoston
             ? seed.main
-            : sliceMainSnapshotToBounds(seed.main, targetBounds)
+            : sliceMainSnapshotToBounds(seed.main, activeBounds)
           const buildings = isExactBoston
             ? seed.buildings
-            : sliceBuildingSnapshotToBounds(seed.buildings, targetBounds)
+            : sliceBuildingSnapshotToBounds(seed.buildings, activeBounds)
 
           applySnapshotState(main, buildings, 'seed', seed.generatedAt)
           // STOP HERE: ZERO external Overpass / Crime / MassDOT / Registry calls on cold start!
@@ -573,8 +581,8 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
 
       // 4. Uncached city: check stale IDB snapshot so user sees data immediately while refreshing
       const [staleMain, staleBuildings] = await Promise.all([
-        readZoneSnapshot<MainDataSnapshot>('main', city, targetBounds, { allowStale: true }),
-        readZoneSnapshot<BuildingDataSnapshot>('buildings', city, targetBounds, {
+        readZoneSnapshot<MainDataSnapshot>('main', activeCity, activeBounds, { allowStale: true }),
+        readZoneSnapshot<BuildingDataSnapshot>('buildings', activeCity, activeBounds, {
           allowStale: true,
         }),
       ])
@@ -584,11 +592,11 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       if (staleMain) {
         const slicedMain = staleMain.isExact
           ? staleMain.value
-          : sliceMainSnapshotToBounds(staleMain.value, targetBounds)
+          : sliceMainSnapshotToBounds(staleMain.value, activeBounds)
         const slicedBuildings = staleBuildings
           ? staleBuildings.isExact
             ? staleBuildings.value
-            : sliceBuildingSnapshotToBounds(staleBuildings.value, targetBounds)
+            : sliceBuildingSnapshotToBounds(staleBuildings.value, activeBounds)
           : null
 
         applySnapshotState(
@@ -611,7 +619,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
     return () => {
       controller.abort()
     }
-  }, [city, cityKey, refreshSeq, targetBounds])
+  }, [cityKey, refreshSeq])
 
   return {
     ...state,

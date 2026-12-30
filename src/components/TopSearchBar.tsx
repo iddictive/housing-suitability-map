@@ -1,12 +1,19 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Hash, Loader2, MapPin, Search, SlidersHorizontal, X } from 'lucide-react'
-import { formatCityDisplay, getCopy } from '../domain/i18n'
+import { formatCityDisplay, formatProfileLabel, getCopy } from '../domain/i18n'
 import { getSearchSuggestions } from '../domain/location'
-import type { AppLanguage, CityConfig, LayerMode, SearchSuggestion } from '../domain/types'
+import type {
+  AppLanguage,
+  CityConfig,
+  EvaluationProfileId,
+  LayerMode,
+  SearchSuggestion,
+} from '../domain/types'
 
 export type TopSearchBarProps = {
   city: CityConfig
   layerMode: LayerMode
+  activeProfileId: EvaluationProfileId | null
   language: AppLanguage
   isMobile: boolean
   isDrawerOpen: boolean
@@ -23,6 +30,7 @@ const LAYER_ORDER: readonly LayerMode[] = ['suitability', 'risk', 'opportunity']
 export function TopSearchBar({
   city,
   layerMode,
+  activeProfileId,
   language,
   isMobile,
   isDrawerOpen,
@@ -252,7 +260,7 @@ export function TopSearchBar({
   if (isMobile) {
     return (
       <header ref={containerRef} className="top-command-mobile">
-        <div className="top-mobile-row-primary">
+        <div className="top-mobile-bar">
           {searchOmnibox}
           <button
             type="button"
@@ -268,7 +276,7 @@ export function TopSearchBar({
         </div>
 
         {!isDropdownOpen && (
-          <div className="top-mobile-row-secondary">
+          <div className="top-mobile-pill-strip">
             <div className="mobile-layer-pill">{layerSegmented}</div>
           </div>
         )}
@@ -276,22 +284,27 @@ export function TopSearchBar({
     )
   }
 
+  const profileButtonLabel = activeProfileId
+    ? formatProfileLabel(activeProfileId, language)
+    : copy.search.customProfile
+
   return (
     <header ref={containerRef} className="top-command-desktop">
+      {searchOmnibox}
+
+      {layerSegmented}
+
       <button
         type="button"
-        className={`icon-toggle-btn drawer-toggle-btn${isDrawerOpen ? ' is-active' : ''}`}
+        className={`drawer-pill-btn${isDrawerOpen ? ' is-active' : ''}`}
         aria-label={isDrawerOpen ? copy.search.filtersToggleHide : copy.search.filtersToggleShow}
         aria-expanded={isDrawerOpen}
         title={isDrawerOpen ? copy.search.filtersToggleHide : copy.search.filtersToggleShow}
         onClick={onToggleDrawer}
       >
-        <SlidersHorizontal size={17} />
+        <SlidersHorizontal size={14} aria-hidden="true" />
+        <span>{profileButtonLabel}</span>
       </button>
-
-      {searchOmnibox}
-
-      {layerSegmented}
     </header>
   )
 }

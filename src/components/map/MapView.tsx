@@ -150,17 +150,20 @@ function toScorePercent(score: number): number {
 }
 
 function createSelectedPinIcon(fillColor: string, theme: ThemeMode): L.DivIcon {
-  const ringColor = theme === 'dark' ? '#181818' : '#ffffff'
-  const coreDotColor = theme === 'dark' ? '#161616' : '#ffffff'
-  const shadowColor = theme === 'dark' ? 'rgba(0,0,0,0.55)' : 'rgba(16,16,16,0.26)'
+  const collarColor = theme === 'dark' ? '#f5f5f7' : '#ffffff'
+  const outerRingStroke = theme === 'dark' ? 'rgba(11, 13, 17, 0.72)' : 'rgba(15, 23, 42, 0.22)'
+  const shadowColor = theme === 'dark' ? 'rgba(0, 0, 0, 0.58)' : 'rgba(15, 23, 42, 0.26)'
 
   return L.divIcon({
     className: 'map-selected-pin',
-    iconSize: [28, 34],
-    iconAnchor: [14, 31],
-    html: `<svg width="28" height="34" viewBox="0 0 28 34" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" style="display:block;overflow:visible;filter:drop-shadow(0 2px 4px ${shadowColor})">
-      <path d="M14 2C7.925 2 3 6.925 3 13C3 20.6 12.1 30.2 13.42 31.54C13.74 31.86 14.26 31.86 14.58 31.54C15.9 30.2 25 20.6 25 13C25 6.925 20.075 2 14 2Z" fill="${fillColor}" stroke="${ringColor}" stroke-width="2.5"/>
-      <circle cx="14" cy="13" r="4" fill="${coreDotColor}"/>
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    html: `<svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" style="display:block;overflow:visible">
+      <circle cx="14" cy="14" r="12" fill="${fillColor}" fill-opacity="0.22"/>
+      <circle cx="14" cy="14" r="12" stroke="${fillColor}" stroke-opacity="0.5" stroke-width="1"/>
+      <circle cx="14" cy="14" r="7.5" fill="${collarColor}" stroke="${outerRingStroke}" stroke-width="1" style="filter:drop-shadow(0 1px 3px ${shadowColor})"/>
+      <circle cx="14" cy="14" r="5" fill="${fillColor}"/>
+      <circle cx="14" cy="14" r="1.6" fill="#ffffff" fill-opacity="0.9"/>
     </svg>`,
   })
 }
@@ -170,23 +173,23 @@ function createSavedSiteIcon(scorePercent: number): L.DivIcon {
 
   return L.divIcon({
     className: 'map-saved-pin',
-    iconSize: [44, 24],
-    iconAnchor: [22, 12],
-    html: `<div style="display:inline-flex;align-items:center;justify-content:center;gap:4px;height:24px;min-width:42px;padding:0 7px;border-radius:var(--radius-pill);background:var(--surface-l3);color:var(--ink-primary);box-shadow:var(--shadow-float);font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap;">
-      <span style="width:7px;height:7px;border-radius:var(--radius-pill);background:${dotColor};flex-shrink:0;"></span>
+    iconSize: [40, 22],
+    iconAnchor: [20, 11],
+    html: `<div style="display:inline-flex;align-items:center;justify-content:center;gap:5px;height:22px;min-width:38px;padding:0 7px;border-radius:var(--radius-pill);background:var(--surface-l2);color:var(--ink-primary);box-shadow:var(--shadow-float);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1;white-space:nowrap;">
+      <span style="width:6px;height:6px;border-radius:var(--radius-pill);background:${dotColor};flex-shrink:0;"></span>
       <span>${scorePercent}</span>
     </div>`,
   })
 }
 
 function createClusterIcon(count: number, accentColor: string): L.DivIcon {
-  const size = count >= 50 ? 32 : count >= 12 ? 28 : 24
+  const size = count >= 50 ? 30 : count >= 12 ? 26 : 22
 
   return L.divIcon({
     className: 'map-poi-cluster',
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
-    html: `<div style="width:${size}px;height:${size}px;border-radius:var(--radius-pill);display:flex;align-items:center;justify-content:center;background:var(--surface-l3);color:var(--ink-primary);box-shadow:var(--shadow-float), inset 0 0 0 2.5px ${accentColor};font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1;">${count}</div>`,
+    html: `<div style="width:${size}px;height:${size}px;border-radius:var(--radius-pill);display:flex;align-items:center;justify-content:center;background:var(--surface-l2);color:var(--ink-primary);box-shadow:var(--shadow-float), inset 0 0 0 1.5px ${accentColor};font-size:10.5px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1;">${count}</div>`,
   })
 }
 
@@ -1050,7 +1053,7 @@ export function MapView({
           zIndexOffset={1000}
         >
           {selectedAnalysis ? (
-            <Tooltip className="map-pin-tooltip" direction="top" offset={[0, -30]}>
+            <Tooltip className="map-pin-tooltip" direction="top" offset={[0, -16]}>
               <span>
                 <strong>{selectedScorePercent}</strong> {selectedAnalysis.label}
               </span>
