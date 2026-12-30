@@ -661,13 +661,13 @@ const landPenaltyTemplateFromTags = (
   if (tags.amenity === 'parking') return { kind: 'parking', maxScore: 0 }
   if (tags.highway) return { kind: 'road', maxScore: 0 }
   if (tags.landuse === 'commercial' || tags.landuse === 'retail') {
-    return { kind: 'commercial', maxScore: 0.42 }
+    return { kind: 'commercial', maxScore: 0.76 }
   }
   if (
     ['school', 'university', 'college', 'hospital'].includes(tags.amenity ?? '') ||
     ['education', 'institutional'].includes(tags.landuse ?? '')
   ) {
-    return { kind: 'civic', maxScore: 0 }
+    return { kind: 'civic', maxScore: 0.78 }
   }
   if (tags.landuse === 'cemetery' || tags.amenity === 'grave_yard') {
     return { kind: 'cemetery', maxScore: 0 }

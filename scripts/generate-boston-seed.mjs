@@ -651,9 +651,9 @@ function landTemplate(tags = {}) {
   if (tags.railway === 'yard' || tags.railway === 'station' || tags.landuse === 'railway') return { kind: 'rail-yard', maxScore: 0 }
   if (tags.landuse === 'industrial') return { kind: 'industrial', maxScore: 0 }
   if (tags.landuse === 'cemetery' || tags.amenity === 'grave_yard') return { kind: 'cemetery', maxScore: 0 }
-  if (tags.landuse === 'commercial' || tags.landuse === 'retail') return { kind: 'commercial', maxScore: 0.42 }
+  if (tags.landuse === 'commercial' || tags.landuse === 'retail') return { kind: 'commercial', maxScore: 0.76 }
   if (['school', 'university', 'college', 'hospital'].includes(tags.amenity ?? '') || ['education', 'institutional'].includes(tags.landuse ?? '')) {
-    return { kind: 'civic', maxScore: 0 }
+    return { kind: 'civic', maxScore: 0.78 }
   }
   if (tags.landuse === 'residential') return { kind: 'residential', maxScore: 1 }
   if (['island', 'islet'].includes(tags.place ?? '')) return { kind: 'land', maxScore: 1 }

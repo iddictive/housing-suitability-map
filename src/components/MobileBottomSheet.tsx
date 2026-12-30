@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
-import { Download, Pin } from 'lucide-react'
-import { formatCoords, formatSnappedNote, formatVerdict, getCopy } from '../domain/i18n'
+import { Pin } from 'lucide-react'
+import { formatCoords, formatHeroBand, formatSnappedNote, getCopy } from '../domain/i18n'
 import type { AppLanguage, LatLng, PointAnalysis } from '../domain/types'
 
 function scoreTextToken(score: number): string {
@@ -25,7 +25,6 @@ export type MobileBottomSheetProps = {
   onChangeDetent: (detent: SheetDetent) => void
   onChangeTab: (tab: MobileSheetTab) => void
   onTogglePin: () => void
-  onExportJson: () => void
   pointContent: React.ReactNode
   filtersContent: React.ReactNode
 }
@@ -44,7 +43,6 @@ export function MobileBottomSheet({
   onChangeDetent,
   onChangeTab,
   onTogglePin,
-  onExportJson,
   pointContent,
   filtersContent,
 }: MobileBottomSheetProps) {
@@ -156,10 +154,10 @@ export function MobileBottomSheet({
     }
   }
 
-  const verdictLine = analysis
+  const peekSubtitle = analysis
     ? analysis.snappedFrom
       ? formatSnappedNote(analysis.snappedFrom.distanceMeters, language)
-      : formatVerdict(analysis, language)
+      : formatHeroBand(analysis, language)
     : formatCoords(selectedPoint)
 
   return (
@@ -214,7 +212,7 @@ export function MobileBottomSheet({
             )}
             <span className="mobile-peek-text">
               <span className="mobile-peek-title">{areaTitle}</span>
-              <span className="mobile-peek-sub">{verdictLine}</span>
+              <span className="mobile-peek-sub">{peekSubtitle}</span>
             </span>
           </button>
 
@@ -257,25 +255,7 @@ export function MobileBottomSheet({
       {/* Single internal scroll owner for Half & Full detents */}
       {detent !== 'peek' && (
         <div className="mobile-sheet-body">
-          {activeTab === 'point' ? (
-            <>
-              <div className="mobile-point-meta-row">
-                <span className="inspector-coords tabular-num">{formatCoords(selectedPoint)}</span>
-                <button
-                  type="button"
-                  className="quiet-text-btn mobile-export-btn"
-                  disabled={!analysis}
-                  onClick={onExportJson}
-                >
-                  <Download size={14} />
-                  <span>{copy.inspector.exportJson}</span>
-                </button>
-              </div>
-              {pointContent}
-            </>
-          ) : (
-            filtersContent
-          )}
+          {activeTab === 'point' ? pointContent : filtersContent}
         </div>
       )}
     </section>

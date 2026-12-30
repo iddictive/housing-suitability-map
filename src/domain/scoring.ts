@@ -891,6 +891,26 @@ const computeOpportunity = (
 const MAX_SNAP_RADIUS_METERS = 1_500
 const MIN_HABITABLE_COVERAGE = 0.12
 
+const CIVIC_SOFT_CAP = 0.78
+const COMMERCIAL_SOFT_CAP = 0.76
+
+/**
+ * Normalizes land penalty caps defensively so even older cached snapshots never
+ * turn urban civic campuses / hospitals or mixed-use commercial avenues into hard no-go holes.
+ */
+const effectiveLandMaxScore = (kind: LandPenaltyArea['kind'], rawMaxScore: number): number => {
+  if (kind === 'civic') return Math.max(rawMaxScore, CIVIC_SOFT_CAP)
+  if (kind === 'commercial') return Math.max(rawMaxScore, COMMERCIAL_SOFT_CAP)
+  return rawMaxScore
+}
+
+/** True physical uninhabitable polygon kinds that must stay hard cutouts even near buildings. */
+const isStrictPhysicalNoGoKind = (kind: LandPenaltyArea['kind']): boolean =>
+  kind === 'airport' || kind === 'rail-yard' || kind === 'cemetery'
+
+const isHardNoGoPolygonKind = (kind: LandPenaltyArea['kind']): boolean =>
+  isStrictPhysicalNoGoKind(kind) || kind === 'industrial' || kind === 'parking'
+
 const toScore100 = (value: number): number => Math.round(clamp(value) * 100)
 
 const bandForScore = (score01: number): { id: ScoreBandId; label: string } => {
@@ -1402,6 +1422,7 @@ export class ScoringEngine {
     const waterMaskByCell = new Uint8Array(cellCount)
     const roadMaskByCell = new Uint8Array(cellCount)
     const noGoMaskByCell = new Uint8Array(cellCount)
+    const strictPhysicalNoGoMaskByCell = new Uint8Array(cellCount)
     const overlayInclusionMaskByCell = new Uint8Array(cellCount)
     const overlayExclusionMaskByCell = new Uint8Array(cellCount)
     const cityBoundaryMaskByCell = new Uint8Array(cellCount)
@@ -1663,6 +1684,7 @@ export class ScoringEngine {
 
     for (let i = 0; i < orderedAreas.length; i += 1) {
       const area = orderedAreas[i]
+      const areaMaxScore = effectiveLandMaxScore(area.kind, area.maxScore)
       const pts = area.points.map(project)
       const holes = area.holes?.map((h) => h.map(project)) ?? []
       const buffer = area.isLinear ? (area.bufferMeters ?? 0) : 0
@@ -1670,7 +1692,7 @@ export class ScoringEngine {
 
       indexedLandAreas.push({
         kind: area.kind,
-        maxScore: area.maxScore,
+        maxScore: areaMaxScore,
         isLinear: Boolean(area.isLinear),
         bufferMeters: buffer,
         points: pts,
@@ -1716,6 +1738,9 @@ export class ScoringEngine {
         continue
       }
 
+      const hardNoGo = isHardNoGoPolygonKind(area.kind) && areaMaxScore <= 0
+      const strictPhysicalNoGo = isStrictPhysicalNoGoKind(area.kind)
+
       rasterizePolygonScanline(pts, holes, cols, rows, cellSizeMeters, (rowOffset, startCol, endCol) => {
         for (let col = startCol; col <= endCol; col += 1) {
           const idx = rowOffset + col
@@ -1729,15 +1754,15 @@ export class ScoringEngine {
             landProxySeedMaskByCell[idx] = 1
           } else if (area.kind === 'open-space') {
             landProxySeedMaskByCell[idx] = 1
-            if (area.maxScore < landScoreCapByCell[idx]) {
-              landScoreCapByCell[idx] = area.maxScore
+            if (areaMaxScore < landScoreCapByCell[idx]) {
+              landScoreCapByCell[idx] = areaMaxScore
             }
           } else {
             if (area.kind === 'land' && waterMaskByCell[idx]) {
               waterMaskByCell[idx] = 0
               if (!roadMaskByCell[idx] && !noGoMaskByCell[idx] && cityBoundaryMaskByCell[idx]) {
                 overlayExclusionMaskByCell[idx] = 0
-                landScoreCapByCell[idx] = Math.max(landScoreCapByCell[idx], area.maxScore)
+                landScoreCapByCell[idx] = Math.max(landScoreCapByCell[idx], areaMaxScore)
               }
             }
 
@@ -1747,13 +1772,16 @@ export class ScoringEngine {
               if (area.kind === 'residential') {
                 residentialCandidateMaskByCell[idx] = 1
               }
-              if (area.maxScore <= 0) {
+              if (hardNoGo) {
                 noGoMaskByCell[idx] = 1
+                if (strictPhysicalNoGo) {
+                  strictPhysicalNoGoMaskByCell[idx] = 1
+                }
               }
             }
 
-            if (area.maxScore < landScoreCapByCell[idx]) {
-              landScoreCapByCell[idx] = area.maxScore
+            if (areaMaxScore < landScoreCapByCell[idx]) {
+              landScoreCapByCell[idx] = areaMaxScore
             }
           }
         }
@@ -1854,25 +1882,6 @@ export class ScoringEngine {
       }
     }
 
-    const noGoOverlayAreas: BboxIndexedPolygon[] = []
-    for (let i = 0; i < landPenaltyAreas.length; i += 1) {
-      const area = landPenaltyAreas[i]
-      if (
-        area.isLinear ||
-        area.kind === 'water' ||
-        area.kind === 'road' ||
-        area.kind === 'open-space' ||
-        area.maxScore > 0 ||
-        area.points.length < 3
-      ) {
-        continue
-      }
-      const indexed = toBboxIndexedPolygon({ points: area.points, holes: area.holes })
-      if (indexed) {
-        noGoOverlayAreas.push(indexed)
-      }
-    }
-
     this.exclusionAreaGrid = new SpatialBboxGrid(
       projectedExclusionAreas,
       widthMeters,
@@ -1913,6 +1922,53 @@ export class ScoringEngine {
         residentialCandidateMaskByCell,
         overlayInclusionMaskByCell,
       )
+    }
+
+    // Real residential buildings override soft industrial/parking tags (never override water/road/airport/rail-yard/cemetery)
+    for (let i = 0; i < cellCount; i += 1) {
+      if (
+        residentialCandidateMaskByCell[i] &&
+        noGoMaskByCell[i] &&
+        !strictPhysicalNoGoMaskByCell[i] &&
+        !waterMaskByCell[i] &&
+        !roadMaskByCell[i] &&
+        !overlayExclusionMaskByCell[i]
+      ) {
+        noGoMaskByCell[i] = 0
+        if (landScoreCapByCell[i] <= 0) {
+          landScoreCapByCell[i] = 0.72
+        }
+      }
+    }
+
+    // Only erase strict physical uninhabitable polygons (airport/rail-yard/cemetery) + non-residential industrial/parking
+    const noGoOverlayAreas: BboxIndexedPolygon[] = []
+    for (let i = 0; i < landPenaltyAreas.length; i += 1) {
+      const area = landPenaltyAreas[i]
+      const effMax = effectiveLandMaxScore(area.kind, area.maxScore)
+      if (
+        area.isLinear ||
+        !isHardNoGoPolygonKind(area.kind) ||
+        effMax > 0 ||
+        area.points.length < 3
+      ) {
+        continue
+      }
+      if (!isStrictPhysicalNoGoKind(area.kind)) {
+        const areaBbox = computePointsBbox(area.points)
+        if (areaBbox) {
+          const midPt = latLngToMeters(centerForBounds(areaBbox), bounds, metersPerDegreeLng)
+          const mc = clamp(Math.floor(midPt.x / cellSizeMeters), 0, cols - 1)
+          const mr = clamp(Math.floor(midPt.y / cellSizeMeters), 0, rows - 1)
+          if (residentialCandidateMaskByCell[mr * cols + mc]) {
+            continue
+          }
+        }
+      }
+      const indexed = toBboxIndexedPolygon({ points: area.points, holes: area.holes })
+      if (indexed) {
+        noGoOverlayAreas.push(indexed)
+      }
     }
 
     let residentialCandidateCellCount = 0
@@ -2362,12 +2418,16 @@ export class ScoringEngine {
     return null
   }
 
-  private landCapAtProjected(x: number, y: number): { cap: number; isWater: boolean } {
+  private landCapAtProjected(
+    x: number,
+    y: number,
+  ): { cap: number; isWater: boolean; isStrictPhysicalNoGo: boolean } {
     let cap = 1
     let waterCapApplied = false
+    let isStrictPhysicalNoGo = false
 
     if (!this.landAreaGrid) {
-      return { cap, isWater: false }
+      return { cap, isWater: false, isStrictPhysicalNoGo: false }
     }
 
     const candidates = this.landAreaGrid.candidatesAt(x, y)
@@ -2390,6 +2450,10 @@ export class ScoringEngine {
         continue
       }
 
+      if (isStrictPhysicalNoGoKind(area.kind)) {
+        isStrictPhysicalNoGo = true
+      }
+
       if (area.kind === 'land' && waterCapApplied) {
         cap = Math.max(cap, area.maxScore)
         waterCapApplied = false
@@ -2408,7 +2472,7 @@ export class ScoringEngine {
       }
     }
 
-    return { cap, isWater: waterCapApplied }
+    return { cap, isWater: waterCapApplied, isStrictPhysicalNoGo }
   }
 
   private transportNoiseAtProjected(x: number, y: number): {
@@ -2511,7 +2575,10 @@ export class ScoringEngine {
     }
 
     const landInfo = this.landCapAtProjected(x, y)
-    return !landInfo.isWater && landInfo.cap > 0
+    if (landInfo.isWater || landInfo.isStrictPhysicalNoGo) {
+      return false
+    }
+    return landInfo.cap > 0 || sf.residentialCandidateMaskByCell[idx] === 1
   }
 
   /**
@@ -2677,12 +2744,13 @@ export class ScoringEngine {
       origVectorExcl === 'water'
     const origIsRoad =
       origVectorExcl === 'road' || (inFieldBounds && Boolean(sf.roadMaskByCell[cellIndex]))
+    const origHasRes = inFieldBounds && Boolean(sf.residentialCandidateMaskByCell[cellIndex])
     const origIsNoGo =
       (inFieldBounds && Boolean(sf.noGoMaskByCell[cellIndex])) ||
-      (!origLandInfo.isWater && origLandInfo.cap === 0)
+      origLandInfo.isStrictPhysicalNoGo ||
+      (!origLandInfo.isWater && origLandInfo.cap === 0 && !origHasRes)
     const origHasOverlayInc = inFieldBounds && Boolean(sf.overlayInclusionMaskByCell[cellIndex])
     const origHasOverlayExcl = inFieldBounds && Boolean(sf.overlayExclusionMaskByCell[cellIndex])
-    const origHasRes = inFieldBounds && Boolean(sf.residentialCandidateMaskByCell[cellIndex])
     const origLowCoverage = !inFieldBounds || sf.coverageMask[cellIndex] < MIN_HABITABLE_COVERAGE
     const origExcluded =
       !inFieldBounds ||
@@ -2844,7 +2912,10 @@ export class ScoringEngine {
     const hasOverlayInclusion = Boolean(sf.overlayInclusionMaskByCell[cellIndex])
     const hasOverlayExclusion = Boolean(sf.overlayExclusionMaskByCell[cellIndex])
     const hasResidentialSignal = Boolean(sf.residentialCandidateMaskByCell[cellIndex])
-    const isNoGo = Boolean(sf.noGoMaskByCell[cellIndex]) || (!landInfo.isWater && landInfo.cap === 0)
+    const isNoGo =
+      Boolean(sf.noGoMaskByCell[cellIndex]) ||
+      landInfo.isStrictPhysicalNoGo ||
+      (!landInfo.isWater && landInfo.cap === 0 && !hasResidentialSignal)
     const isWater =
       landInfo.isWater ||
       Boolean(sf.waterMaskByCell[cellIndex]) ||

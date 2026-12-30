@@ -1168,7 +1168,6 @@ export default function App() {
           onChangeDetent={setSheetDetent}
           onChangeTab={setMobileSheetTab}
           onTogglePin={handleTogglePin}
-          onExportJson={handleExportJson}
           pointContent={
             <PointInspectorBody {...inspectorProps} showHeader={false} hideHeroSummary />
           }

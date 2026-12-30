@@ -605,6 +605,17 @@ export function formatVerdict(analysis: PointAnalysis, lang: AppLanguage): strin
   return copy.verdicts[analysis.verdictTone]
 }
 
+export function formatHeroBand(analysis: PointAnalysis, lang: AppLanguage): string {
+  const copy = COPY[lang].inspector
+  if (analysis.isWater) {
+    return copy.waterVerdict
+  }
+  if (analysis.isExcluded) {
+    return copy.excludedVerdict
+  }
+  return COPY[lang].scoreBands[analysis.bandId]
+}
+
 export function formatCriterionLabel(id: CriterionId | 'land', lang: AppLanguage): string {
   return COPY[lang].criteria[id]
 }
