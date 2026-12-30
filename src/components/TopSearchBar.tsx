@@ -1,5 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { Hash, Loader2, MapPin, Search, SlidersHorizontal, X } from 'lucide-react'
+import {
+  Check,
+  ChevronDown,
+  Hash,
+  Loader2,
+  MapPin,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react'
 import { formatCityDisplay, formatProfileLabel, getCopy } from '../domain/i18n'
 import { getSearchSuggestions } from '../domain/location'
 import type {
@@ -43,31 +52,53 @@ export function TopSearchBar({
 }: TopSearchBarProps) {
   const copy = getCopy(language)
   const listboxId = useId()
+  const modeMenuId = useId()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
+  const modeTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   const cityDisplay = useMemo(() => formatCityDisplay(city, language), [city, language])
   const [draftQuery, setDraftQuery] = useState<string | null>(null)
   const [isDropdownOpen, setIsDropdownOpen] = useState(false)
+  const [isModeMenuOpen, setIsModeMenuOpen] = useState(false)
   const [highlightedIndex, setHighlightedIndex] = useState(-1)
 
   const queryText = draftQuery ?? cityDisplay
   const hasTypedSinceFocus = draftQuery !== null
 
-  // Close suggestions when tapping outside the search cluster.
+  // Close suggestions or mobile mode popover when tapping outside the top search cluster.
   useEffect(() => {
-    if (!isDropdownOpen) return
+    if (!isDropdownOpen && !isModeMenuOpen) return
     const handlePointerDown = (event: PointerEvent) => {
       if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setIsDropdownOpen(false)
-        setHighlightedIndex(-1)
-        setDraftQuery(null)
-        onSearchFocusChange?.(false)
+        if (isDropdownOpen) {
+          setIsDropdownOpen(false)
+          setHighlightedIndex(-1)
+          setDraftQuery(null)
+          onSearchFocusChange?.(false)
+        }
+        if (isModeMenuOpen) {
+          setIsModeMenuOpen(false)
+        }
       }
     }
     document.addEventListener('pointerdown', handlePointerDown)
     return () => document.removeEventListener('pointerdown', handlePointerDown)
-  }, [isDropdownOpen, onSearchFocusChange])
+  }, [isDropdownOpen, isModeMenuOpen, onSearchFocusChange])
+
+  // Close mobile mode popover cleanly on Escape.
+  useEffect(() => {
+    if (!isModeMenuOpen) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setIsModeMenuOpen(false)
+        modeTriggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [isModeMenuOpen])
 
   const effectiveSuggestionQuery = hasTypedSinceFocus ? queryText : ''
   const suggestions = useMemo(
@@ -124,6 +155,7 @@ export function TopSearchBar({
   }
 
   const handleFocus = () => {
+    setIsModeMenuOpen(false)
     setIsDropdownOpen(true)
     setDraftQuery(null)
     setHighlightedIndex(-1)
@@ -131,11 +163,27 @@ export function TopSearchBar({
   }
 
   const handleClear = () => {
+    setIsModeMenuOpen(false)
     setDraftQuery('')
     setHighlightedIndex(-1)
     setIsDropdownOpen(true)
     inputRef.current?.focus()
   }
+
+  const handleToggleModeMenu = () => {
+    if (isDropdownOpen) {
+      closeDropdown(true)
+    }
+    setIsModeMenuOpen((prev) => !prev)
+  }
+
+  const handleSelectMobileLayerMode = (mode: LayerMode) => {
+    onChangeLayerMode(mode)
+    setIsModeMenuOpen(false)
+  }
+
+  const showClearButton =
+    queryText.length > 0 && (!isMobile || isDropdownOpen || hasTypedSinceFocus)
 
   const searchOmnibox = (
     <div className="search-omnibox-wrap">
@@ -168,13 +216,14 @@ export function TopSearchBar({
           enterKeyHint="search"
           onFocus={handleFocus}
           onChange={(event) => {
+            setIsModeMenuOpen(false)
             setDraftQuery(event.target.value)
             setIsDropdownOpen(true)
             setHighlightedIndex(-1)
           }}
           onKeyDown={handleInputKeyDown}
         />
-        {queryText.length > 0 && (
+        {showClearButton && (
           <button
             type="button"
             className="search-clear-btn"
@@ -260,11 +309,55 @@ export function TopSearchBar({
   if (isMobile) {
     return (
       <header ref={containerRef} className="top-command-mobile">
-        <div className="top-mobile-bar">{searchOmnibox}</div>
+        <div className="top-mobile-bar">
+          {searchOmnibox}
 
-        {!isDropdownOpen && (
-          <div className="top-mobile-pill-strip">
-            <div className="mobile-layer-pill">{layerSegmented}</div>
+          <span className="mobile-capsule-divider" aria-hidden="true" />
+
+          <button
+            ref={modeTriggerRef}
+            type="button"
+            className={`mobile-mode-trigger${isModeMenuOpen ? ' is-open' : ''}`}
+            aria-haspopup="true"
+            aria-expanded={isModeMenuOpen}
+            aria-controls={modeMenuId}
+            aria-label={`${copy.layersAriaLabel}: ${copy.layers[layerMode]}`}
+            onClick={handleToggleModeMenu}
+          >
+            <span className="mobile-mode-trigger-label">{copy.layers[layerMode]}</span>
+            <ChevronDown
+              size={14}
+              className={`mobile-mode-chevron${isModeMenuOpen ? ' is-open' : ''}`}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+
+        {isModeMenuOpen && (
+          <div
+            id={modeMenuId}
+            className="mobile-mode-popover"
+            role="radiogroup"
+            aria-label={copy.layersAriaLabel}
+          >
+            {LAYER_ORDER.map((mode) => {
+              const isActive = layerMode === mode
+              return (
+                <button
+                  key={mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={isActive}
+                  className={`mobile-mode-option${isActive ? ' is-active' : ''}`}
+                  onClick={() => handleSelectMobileLayerMode(mode)}
+                >
+                  <span>{copy.layers[mode]}</span>
+                  {isActive && (
+                    <Check size={15} className="mobile-mode-check" aria-hidden="true" />
+                  )}
+                </button>
+              )
+            })}
           </div>
         )}
       </header>

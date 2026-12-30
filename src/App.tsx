@@ -1332,7 +1332,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Floating Top Command Bar (Desktop sleek capsule / Mobile compact 2-row) */}
+      {/* Floating Top Command Bar (Desktop 3 independent pills / Mobile single-row capsule) */}
       <TopSearchBar
         city={displayCity}
         layerMode={layerMode}

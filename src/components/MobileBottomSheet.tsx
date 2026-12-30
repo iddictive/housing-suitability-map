@@ -73,7 +73,7 @@ function computeSheetMetrics(
   peekHeight: number,
   viewportHeight: number,
 ): SheetMetrics {
-  const fullH = Math.max(320, Math.round(sheetHeight || viewportHeight - 110))
+  const fullH = Math.max(320, Math.round(sheetHeight || viewportHeight - 68))
   const safePeekH = Math.max(76, Math.min(fullH - 120, Math.round(peekHeight || DEFAULT_PEEK_HEIGHT)))
   const targetHalfVisible = Math.round(viewportHeight * 0.48)
   const clampedHalfVisible = Math.max(
@@ -112,7 +112,7 @@ export function MobileBottomSheet({
 
   const [metrics, setMetrics] = useState<SheetMetrics>(() => {
     const vh = typeof window !== 'undefined' ? window.innerHeight : 844
-    return computeSheetMetrics(vh - 110, DEFAULT_PEEK_HEIGHT, vh)
+    return computeSheetMetrics(vh - 68, DEFAULT_PEEK_HEIGHT, vh)
   })
 
   const metricsRef = useRef(metrics)
