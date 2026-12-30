@@ -147,14 +147,14 @@
 
 .work-status-chip {
   position: fixed;
-  top: var(--edge-inset);
+  bottom: var(--edge-inset);
   left: 50%;
   transform: translateX(-50%);
-  z-index: var(--z-chrome);
+  z-index: var(--z-toast);
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 12px;
+  padding: 7px 13px 8px;
   border-radius: var(--radius-pill);
   background-color: var(--surface-l3);
   backdrop-filter: blur(14px) saturate(1.15);
@@ -165,11 +165,37 @@
   font-weight: 500;
   white-space: nowrap;
   pointer-events: none;
+  overflow: hidden;
   transition: opacity var(--dur-reveal) ease-out;
 }
 
+.work-status-pct {
+  color: var(--ink-secondary);
+  min-width: 28px;
+  text-align: right;
+}
+
+.work-status-meter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background-color: var(--track-bg);
+}
+
+.work-status-meter-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-color: var(--tone-strong);
+  transform-origin: left center;
+  transition: transform var(--dur-base) var(--ease-out-expo);
+}
+
 .app-shell.is-mobile .work-status-chip {
-  top: calc(max(6px, env(safe-area-inset-top)) + 102px);
+  top: calc(max(8px, env(safe-area-inset-top)) + 104px);
+  bottom: auto;
 }
 
 /* ==========================================================================
@@ -1495,6 +1521,17 @@
   z-index: var(--z-toast);
   max-width: min(420px, calc(100vw - 24px));
   pointer-events: none;
+  transition: bottom var(--dur-base) var(--ease-out-expo);
+}
+
+/* On desktop, lift toast cleanly above bottom-center work-status-chip when both are visible */
+.app-shell.is-desktop.is-working .toast-overlay {
+  bottom: calc(var(--edge-inset) + 46px);
+}
+
+/* On mobile, clear both the peek bottom sheet AND the floating map legend cleanly */
+.app-shell.is-mobile .toast-overlay {
+  bottom: calc(64px + var(--sheet-peek-offset));
 }
 
 .toast-card {
@@ -1698,8 +1735,9 @@
   height: 48svh;
 }
 
+/* Keep full sheet strictly below the 102px mobile top search + layer pill strip on short 375x667 screens */
 .mobile-sheet.is-full {
-  height: 86svh;
+  height: min(86svh, calc(100svh - max(6px, env(safe-area-inset-top)) - 108px));
 }
 
 .mobile-sheet.is-hidden {

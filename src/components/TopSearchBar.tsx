@@ -46,7 +46,7 @@ export function TopSearchBar({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
 
-  const cityDisplay = useMemo(() => formatCityDisplay(city), [city])
+  const cityDisplay = useMemo(() => formatCityDisplay(city, language), [city, language])
   const [draftQuery, setDraftQuery] = useState<string | null>(null)
   const [isDropdownOpen, setIsDropdownOpen] = useState(false)
   const [highlightedIndex, setHighlightedIndex] = useState(-1)
@@ -71,8 +71,8 @@ export function TopSearchBar({
 
   const effectiveSuggestionQuery = hasTypedSinceFocus ? queryText : ''
   const suggestions = useMemo(
-    () => getSearchSuggestions(effectiveSuggestionQuery),
-    [effectiveSuggestionQuery],
+    () => getSearchSuggestions(effectiveSuggestionQuery, language),
+    [effectiveSuggestionQuery, language],
   )
 
   const closeDropdown = (shouldBlur = false) => {

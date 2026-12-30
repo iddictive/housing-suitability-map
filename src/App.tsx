@@ -16,11 +16,15 @@ import {
 import {
   formatBandLabel,
   formatCityDisplay,
+  formatDirectionalCheckpointName,
+  formatHeroBand,
   formatVerdict,
   getCategoryLabels,
   getCopy,
+  getLayerMetricLabels,
   getLegendLabels,
   getMapControlTooltips,
+  unicodeSlugify,
 } from './domain/i18n'
 import {
   buildCustomRegionCity,
@@ -58,6 +62,7 @@ import './App.css'
 
 const MOBILE_BREAKPOINT_QUERY = '(max-width: 959px)'
 const THEME_STORAGE_KEY = 'hsm-theme'
+const SAVED_SITES_STORAGE_KEY = 'hsm-saved-sites-v1'
 
 type ToastNotice = {
   id: number
@@ -110,7 +115,7 @@ function approxDistanceMeters(a: LatLng, b: LatLng): number {
   return Math.hypot(dLat, dLng)
 }
 
-function resolveAreaTitle(point: LatLng, city: CityConfig): string {
+function resolveAreaTitle(point: LatLng, city: CityConfig, lang: AppLanguage): string {
   let nearestName: string | null = null
   let nearestDist = Number.POSITIVE_INFINITY
   for (const cp of city.checkpoints) {
@@ -121,9 +126,63 @@ function resolveAreaTitle(point: LatLng, city: CityConfig): string {
     }
   }
   if (nearestName && nearestDist <= 1500) {
-    return nearestName
+    return formatDirectionalCheckpointName(nearestName, lang)
   }
-  return formatCityDisplay(city)
+  return formatCityDisplay(city, lang)
+}
+
+function readInitialSavedSites(): SavedSite[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(SAVED_SITES_STORAGE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (item): item is SavedSite =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as SavedSite).id === 'string' &&
+        typeof (item as SavedSite).name === 'string' &&
+        typeof (item as SavedSite).score === 'number' &&
+        typeof (item as SavedSite).point?.lat === 'number' &&
+        typeof (item as SavedSite).point?.lng === 'number',
+    )
+  } catch {
+    return []
+  }
+}
+
+function sampleFieldAtPoint(
+  field: MixedSuitabilityField,
+  point: LatLng,
+): { score: number; riskScore: number; opportunityScore: number } | null {
+  if (
+    point.lat < field.south ||
+    point.lat > field.north ||
+    point.lng < field.west ||
+    point.lng > field.east
+  ) {
+    return null
+  }
+  const latSpan = field.north - field.south
+  const lngSpan = field.east - field.west
+  if (latSpan <= 0 || lngSpan <= 0) return null
+  const col = Math.max(
+    0,
+    Math.min(field.cols - 1, Math.round(((point.lng - field.west) / lngSpan) * (field.cols - 1))),
+  )
+  const row = Math.max(
+    0,
+    Math.min(field.rows - 1, Math.round(((field.north - point.lat) / latSpan) * (field.rows - 1))),
+  )
+  const idx = row * field.cols + col
+  if (idx < 0 || idx >= field.scores.length) return null
+  return {
+    score: Math.round(field.scores[idx] * 100),
+    riskScore: Math.round(field.riskScores[idx] * 100),
+    opportunityScore: Math.round(field.opportunityScores[idx] * 100),
+  }
 }
 
 function readInitialTheme(urlTheme?: ThemeMode): ThemeMode {
@@ -229,7 +288,7 @@ export default function App() {
   const [isSearching, setIsSearching] = useState(() =>
     Boolean(initialUrl.query && !initialUrl.cityId),
   )
-  const [savedSites, setSavedSites] = useState<SavedSite[]>([])
+  const [savedSites, setSavedSites] = useState<SavedSite[]>(readInitialSavedSites)
   const [toast, setToast] = useState<ToastNotice | null>(null)
 
   // Worker scoring output state
@@ -378,6 +437,30 @@ export default function App() {
     }
     setToast(null)
   }, [])
+
+  // Persist saved pins in localStorage
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SAVED_SITES_STORAGE_KEY, JSON.stringify(savedSites))
+    } catch {
+      // Ignore storage quota/privacy errors
+    }
+  }, [savedSites])
+
+  // Global Escape exits Draw Area mode cleanly and dismisses the hint banner
+  useEffect(() => {
+    if (!isRegionSelectMode) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setIsRegionSelectMode(false)
+        setDraftRegionBounds(null)
+        dismissToast()
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [dismissToast, isRegionSelectMode])
 
   // Sync theme, document language, and title
   useEffect(() => {
@@ -749,10 +832,29 @@ export default function App() {
     )
   }, [])
 
-  const handleToggleCriterion = useCallback((id: CriterionId) => {
-    setActiveProfileId(null)
-    setCriteria((prev) => prev.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c)))
-  }, [])
+  const handleToggleCriterion = useCallback(
+    (id: CriterionId) => {
+      setCriteria((prev) => {
+        const target = prev.find((c) => c.id === id)
+        if (!target) return prev
+        // Prevent unchecking the very last active visible criterion
+        if (target.enabled) {
+          const enabledVisible = prev.filter((c) => {
+            if (!c.enabled) return false
+            if (c.optionalWhenEmpty && c.id === 'registry' && zoneData.registryDataMode !== 'live')
+              return false
+            if (c.optionalWhenEmpty && c.id === 'crime' && zoneData.crimeDataMode !== 'live')
+              return false
+            return true
+          })
+          if (enabledVisible.length <= 1) return prev
+        }
+        setActiveProfileId(null)
+        return prev.map((c) => (c.id === id ? { ...c, enabled: !c.enabled } : c))
+      })
+    },
+    [zoneData.crimeDataMode, zoneData.registryDataMode],
+  )
 
   // Interactive Top Areas & Map Point selection
   const handleSelectPoint = useCallback(
@@ -790,52 +892,58 @@ export default function App() {
         if (isMobile) setSheetDetent('peek')
       } else {
         setDraftRegionBounds(null)
+        dismissToast()
       }
       return next
     })
-  }, [copy.status.drawHint, isMobile, showToast])
+  }, [copy.status.drawHint, dismissToast, isMobile, showToast])
 
-  const handleSelectRegion = useCallback((bounds: MapBounds) => {
-    revGeoAbortRef.current?.abort()
-    const boundsKey = regionBoundsKey(bounds)
-    setResolvedRegionMeta(null)
-    setSelectedRegionBounds(bounds)
-    setDraftRegionBounds(null)
-    setIsRegionSelectMode(false)
-    setSelectedAnalysis(null)
-    setSelectedPoint({
-      lat: (bounds.south + bounds.north) / 2,
-      lng: (bounds.west + bounds.east) / 2,
-    })
+  const handleSelectRegion = useCallback(
+    (bounds: MapBounds) => {
+      revGeoAbortRef.current?.abort()
+      dismissToast()
+      const boundsKey = regionBoundsKey(bounds)
+      setResolvedRegionMeta(null)
+      setSelectedRegionBounds(bounds)
+      setDraftRegionBounds(null)
+      setIsRegionSelectMode(false)
+      setSelectedAnalysis(null)
+      setSelectedPoint({
+        lat: (bounds.south + bounds.north) / 2,
+        lng: (bounds.west + bounds.east) / 2,
+      })
 
-    // Resolve real place name asynchronously without re-triggering data fetch
-    const controller = new AbortController()
-    revGeoAbortRef.current = controller
-    reverseGeocodeBounds(bounds, controller.signal)
-      .then((place) => {
-        if (controller.signal.aborted || !place) return
-        setResolvedRegionMeta({
-          boundsKey,
-          city: place.city,
-          state: place.state,
-          countryCode: place.countryCode,
-          boundaryAreas: place.boundaryAreas,
+      // Resolve real place name asynchronously without re-triggering data fetch
+      const controller = new AbortController()
+      revGeoAbortRef.current = controller
+      reverseGeocodeBounds(bounds, controller.signal)
+        .then((place) => {
+          if (controller.signal.aborted || !place) return
+          setResolvedRegionMeta({
+            boundsKey,
+            city: place.city,
+            state: place.state,
+            countryCode: place.countryCode,
+            boundaryAreas: place.boundaryAreas,
+          })
         })
-      })
-      .catch(() => {
-        // Keep clean neutral fallback label if reverse geocoder unavailable
-      })
-  }, [])
+        .catch(() => {
+          // Keep clean neutral fallback label if reverse geocoder unavailable
+        })
+    },
+    [dismissToast],
+  )
 
   const handleClearRegion = useCallback(() => {
     revGeoAbortRef.current?.abort()
+    dismissToast()
     setResolvedRegionMeta(null)
     setSelectedRegionBounds(null)
     setDraftRegionBounds(null)
     setIsRegionSelectMode(false)
     setSelectedPoint(baseCity.center)
     setRecenterSeq((seq) => seq + 1)
-  }, [baseCity.center])
+  }, [baseCity.center, dismissToast])
 
   // Display checkpoints with reverse-geocoded place prefix when available
   const displayedCheckpointScores = useMemo(() => {
@@ -854,8 +962,8 @@ export default function App() {
 
   // Pinned sites management
   const areaTitle = useMemo(
-    () => resolveAreaTitle(selectedPoint, displayCity),
-    [displayCity, selectedPoint],
+    () => resolveAreaTitle(selectedPoint, displayCity, language),
+    [displayCity, language, selectedPoint],
   )
 
   const matchingPin = useMemo(
@@ -873,12 +981,31 @@ export default function App() {
       ...selectedAnalysis,
       id: `${selectedPoint.lat.toFixed(5)}:${selectedPoint.lng.toFixed(5)}`,
       name: areaTitle,
+      city: displayCity,
     }
     setSavedSites((prev) => [nextPin, ...prev])
-  }, [areaTitle, matchingPin, selectedAnalysis, selectedPoint.lat, selectedPoint.lng])
+  }, [areaTitle, displayCity, matchingPin, selectedAnalysis, selectedPoint.lat, selectedPoint.lng])
 
   const handleSelectSavedSite = useCallback(
     (site: SavedSite) => {
+      const pointInsideActive =
+        site.point.lat >= activeCity.bounds.south &&
+        site.point.lat <= activeCity.bounds.north &&
+        site.point.lng >= activeCity.bounds.west &&
+        site.point.lng <= activeCity.bounds.east
+
+      // Switch active city cleanly when clicking a pin from another city
+      if (!pointInsideActive && site.city) {
+        revGeoAbortRef.current?.abort()
+        dismissToast()
+        setResolvedRegionMeta(null)
+        setSelectedRegionBounds(site.city.isCustomSelection ? site.city.bounds : null)
+        setDraftRegionBounds(null)
+        setIsRegionSelectMode(false)
+        setBaseCity(site.city)
+        setSelectedAnalysis(null)
+      }
+
       setSelectedPoint(site.point)
       triggerFlyTo(site.point.lat, site.point.lng, 14)
       if (!isMobile) {
@@ -888,7 +1015,7 @@ export default function App() {
         setSheetDetent('half')
       }
     },
-    [isMobile, triggerFlyTo],
+    [activeCity.bounds, dismissToast, isMobile, triggerFlyTo],
   )
 
   const handleRemoveSavedSite = useCallback((id: string) => {
@@ -924,13 +1051,10 @@ export default function App() {
 
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
-    const slug = `${displayCity.city}-${areaTitle}`
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '')
+    const slug = unicodeSlugify(`${formatCityDisplay(displayCity, language)}-${areaTitle}`)
     const anchor = document.createElement('a')
     anchor.href = url
-    anchor.download = `suitability-${slug || 'point'}.json`
+    anchor.download = `suitability-${slug}.json`
     document.body.appendChild(anchor)
     anchor.click()
     document.body.removeChild(anchor)
@@ -990,16 +1114,18 @@ export default function App() {
 
   const categoryLabels = useMemo(() => getCategoryLabels(language), [language])
   const legendLabels = useMemo(() => getLegendLabels(layerMode, language), [layerMode, language])
+  const layerMetricLabels = useMemo(() => getLayerMetricLabels(language), [language])
   const controlsTooltips = useMemo(
     () => getMapControlTooltips(language, theme, basemap),
     [basemap, language, theme],
   )
 
   const isWorking = zoneData.isLoading || zoneData.isRefreshing || isComputingField
-  const workingLabel =
-    zoneData.isLoading || zoneData.isRefreshing
-      ? copy.status.updatingLive
-      : copy.status.calculating
+  const isFetchingLive = zoneData.isLoading || zoneData.isRefreshing
+  const workingLabel = isFetchingLive ? copy.status.updatingLive : copy.status.calculating
+  const workProgressPct = isFetchingLive
+    ? Math.max(8, Math.min(88, Math.round(8 + Math.max(0, Math.min(100, zoneData.loadProgress)) * 0.8)))
+    : 92
 
   // Hide stale previous-city heatmap/analysis while a brand-new uncached region loads,
   // while keeping existing heatmap visible underneath the scan sweep on explicit refresh.
@@ -1007,6 +1133,40 @@ export default function App() {
     zoneData.isLoading && (!hasSpatialSignals || fieldCityId !== activeCity.id)
   const displayField = isLoadingFreshRegion ? null : field
   const displayAnalysis = isLoadingFreshRegion ? null : selectedAnalysis
+
+  // Live-sync active-city saved pin scores whenever criteria/scale/field updates
+  const displaySavedSites = useMemo(
+    () =>
+      savedSites.map((site) => {
+        if (displayAnalysis && approxDistanceMeters(site.point, selectedPoint) < 25) {
+          return {
+            ...site,
+            score: displayAnalysis.score,
+            riskScore: displayAnalysis.riskScore,
+            opportunityScore: displayAnalysis.opportunityScore,
+            bandId: displayAnalysis.bandId,
+            label: displayAnalysis.label,
+          }
+        }
+        if (displayField) {
+          const sampled = sampleFieldAtPoint(displayField, site.point)
+          if (sampled) {
+            return {
+              ...site,
+              score: sampled.score,
+              riskScore: sampled.riskScore,
+              opportunityScore: sampled.opportunityScore,
+            }
+          }
+        }
+        return site
+      }),
+    [displayAnalysis, displayField, savedSites, selectedPoint],
+  )
+
+  const selectedBandLabel = displayAnalysis
+    ? formatHeroBand(displayAnalysis, language)
+    : undefined
 
   const hasCustomRegion = selectedRegionBounds !== null
 
@@ -1053,8 +1213,9 @@ export default function App() {
     areaTitle,
     selectedPoint,
     analysis: displayAnalysis,
+    layerMode,
     isPinned: Boolean(matchingPin),
-    savedSites,
+    savedSites: displaySavedSites,
     registryDataMode: zoneData.registryDataMode,
     crimeDataMode: zoneData.crimeDataMode,
     language,
@@ -1089,7 +1250,7 @@ export default function App() {
     <div
       className={`app-shell${isMobile ? ' is-mobile' : ' is-desktop'}${
         isRegionSelectMode ? ' is-region-select' : ''
-      }`}
+      }${isWorking ? ' is-working' : ''}`}
       style={
         {
           '--sheet-peek-offset': sheetPeekOffset,
@@ -1109,7 +1270,9 @@ export default function App() {
           visiblePois={zoneData.pois}
           selectedPoint={selectedPoint}
           selectedAnalysis={displayAnalysis}
-          savedSites={savedSites}
+          selectedBandLabel={selectedBandLabel}
+          layerMetricLabels={layerMetricLabels}
+          savedSites={displaySavedSites}
           isRegionSelectMode={isRegionSelectMode}
           isDataUpdating={isWorking}
           draftRegionBounds={draftRegionBounds}
@@ -1151,9 +1314,21 @@ export default function App() {
       </div>
 
       {isWorking && (
-        <div className="work-status-chip" role="status" aria-live="polite">
-          <Loader2 size={14} className="spin-icon" aria-hidden="true" />
-          <span>{workingLabel}</span>
+        <div
+          className="work-status-chip"
+          role="status"
+          aria-live="polite"
+          aria-label={`${workingLabel} ${workProgressPct}%`}
+        >
+          <Loader2 size={13.5} className="spin-icon" aria-hidden="true" />
+          <span className="work-status-label">{workingLabel}</span>
+          <span className="work-status-pct tabular-num">{workProgressPct}%</span>
+          <span className="work-status-meter" aria-hidden="true">
+            <span
+              className="work-status-meter-fill"
+              style={{ transform: `scaleX(${workProgressPct / 100})` }}
+            />
+          </span>
         </div>
       )}
 
@@ -1196,6 +1371,7 @@ export default function App() {
           areaTitle={areaTitle}
           selectedPoint={selectedPoint}
           analysis={displayAnalysis}
+          layerMode={layerMode}
           isPinned={Boolean(matchingPin)}
           language={language}
           onChangeDetent={setSheetDetent}

@@ -13,6 +13,7 @@ import type {
   AppLanguage,
   CrimeDataMode,
   LatLng,
+  LayerMode,
   PointAnalysis,
   RegistryDataMode,
   SavedSite,
@@ -22,6 +23,7 @@ export type PointInspectorBodyProps = {
   areaTitle: string
   selectedPoint: LatLng
   analysis: PointAnalysis | null
+  layerMode: LayerMode
   isPinned: boolean
   savedSites: SavedSite[]
   registryDataMode: RegistryDataMode
@@ -44,10 +46,24 @@ function scoreTextToken(score: number): string {
   return 'var(--tone-unsuitable)'
 }
 
+function riskTextToken(risk: number): string {
+  if (risk >= 65) return 'var(--tone-unsuitable)'
+  if (risk >= 45) return 'var(--tone-caution)'
+  if (risk >= 25) return 'var(--tone-balanced)'
+  return 'var(--tone-strong)'
+}
+
+function growthTextToken(value: number): string {
+  if (value >= 65) return 'var(--tone-growth-high)'
+  if (value >= 40) return 'var(--tone-growth-mid)'
+  return 'var(--tone-growth-low)'
+}
+
 export function PointInspectorBody({
   areaTitle,
   selectedPoint,
   analysis,
+  layerMode,
   isPinned,
   savedSites,
   registryDataMode,
@@ -80,18 +96,43 @@ export function PointInspectorBody({
         ? { color: 'var(--tone-caution)' }
         : undefined
 
+  const heroValue = analysis
+    ? layerMode === 'risk'
+      ? Math.round(analysis.riskScore)
+      : layerMode === 'opportunity'
+        ? Math.round(analysis.opportunityScore)
+        : Math.round(analysis.score)
+    : null
+
+  const heroColor =
+    heroValue === null
+      ? undefined
+      : layerMode === 'risk'
+        ? riskTextToken(heroValue)
+        : layerMode === 'opportunity'
+          ? growthTextToken(heroValue)
+          : scoreTextToken(heroValue)
+
+  const heroLabel = analysis
+    ? layerMode === 'risk'
+      ? copy.layers.risk
+      : layerMode === 'opportunity'
+        ? copy.layers.opportunity
+        : formatHeroBand(analysis, language)
+    : null
+
   return (
     <div className="inspector-body">
       {/* Unified Single-Row Hero Header (Desktop) */}
       {showHeader && !hideHeroSummary && (
         <div className="inspector-hero-wrap">
           <div className="inspector-hero-header">
-            {analysis ? (
+            {analysis && heroValue !== null ? (
               <span
                 className="inspector-hero-score tabular-num"
-                style={{ color: scoreTextToken(analysis.score) }}
+                style={{ color: heroColor }}
               >
-                {Math.round(analysis.score)}
+                {heroValue}
               </span>
             ) : (
               <span className="skeleton-bone skeleton-score" aria-hidden="true" />
@@ -99,12 +140,18 @@ export function PointInspectorBody({
 
             <div className="inspector-hero-copy">
               <h2 className="inspector-area-title">{areaTitle}</h2>
-              {analysis ? (
+              {analysis && heroLabel ? (
                 <div className="inspector-meta-line tabular-num">
-                  <span className="inspector-meta-band">{formatHeroBand(analysis, language)}</span>
-                  <span className="inspector-meta-risk" style={riskToneStyle}>
-                    {copy.inspector.risk} {Math.round(analysis.riskScore)}
-                  </span>
+                  <span className="inspector-meta-band">{heroLabel}</span>
+                  {layerMode === 'suitability' ? (
+                    <span className="inspector-meta-risk" style={riskToneStyle}>
+                      {copy.inspector.risk} {Math.round(analysis.riskScore)}
+                    </span>
+                  ) : (
+                    <span className="inspector-meta-risk">
+                      {copy.inspector.score} {Math.round(analysis.score)}
+                    </span>
+                  )}
                   <span className="inspector-meta-conf">{Math.round(analysis.confidence)}%</span>
                 </div>
               ) : (
@@ -149,12 +196,18 @@ export function PointInspectorBody({
       {/* Compact Meta Strip inside Mobile Expanded Sheet (avoids duplicating sticky peek hero) */}
       {hideHeroSummary && analysis && (
         <div className="inspector-meta-line inspector-meta-line--mobile tabular-num">
-          {analysis.snappedFrom && (
-            <span className="inspector-meta-band">{formatHeroBand(analysis, language)}</span>
+          {analysis.snappedFrom && heroLabel && (
+            <span className="inspector-meta-band">{heroLabel}</span>
           )}
-          <span className="inspector-meta-risk" style={riskToneStyle}>
-            {copy.inspector.risk} {Math.round(analysis.riskScore)}
-          </span>
+          {layerMode === 'suitability' ? (
+            <span className="inspector-meta-risk" style={riskToneStyle}>
+              {copy.inspector.risk} {Math.round(analysis.riskScore)}
+            </span>
+          ) : (
+            <span className="inspector-meta-risk">
+              {copy.inspector.score} {Math.round(analysis.score)}
+            </span>
+          )}
           <span className="inspector-meta-conf">
             {copy.inspector.confidence} {Math.round(analysis.confidence)}%
           </span>

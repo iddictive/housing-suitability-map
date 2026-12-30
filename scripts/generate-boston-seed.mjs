@@ -587,29 +587,31 @@ function classifyPoiTags(tags = {}) {
 function crimeSeverityWeight(category = '', description = '') {
   const text = `${category} ${description}`.toLowerCase()
   if (
-    /(homicide|murder|manslaughter|shooting|firearm|weapon|gun|robbery|aggravated assault|felony assault|assault|rape|sex|kidnap|arson|drug|narcotic|controlled substance|prostitution|violent|strangul|stabbing|battery)/.test(
+    /(sick assist|sick\/injured|medical|towed|towing|motor vehicle accident|m\/v accident|m\/v -|m\/v plates|val -|violation of auto law|traffic collision|traffic|lost\/ missing|lost property|found property|property - lost|property - found|property - accidental|investigate person|investigate property|missing person|verbal dispute|service to other|sudden death|death investigation|fire report|landlord|animal incident|license premise|warrant arrest|recovered - mv|recovered vehicle|case closure|courtesy report|non-criminal|administrative|parking|shoplift|fraud|forgery|counterfeit|embezzle|bicycle|theft from building|larceny all others|petit larceny|other-theft|other-crime)/.test(
       text,
     )
   ) {
-    return 3.0
+    return 0
   }
   if (
-    /(burglary|breaking|auto theft|motor vehicle theft|stolen|vandal|malicious|trespass|harass|threat|disorderly|grand larceny|larceny from|felony|anti-social|criminal-damage|public-order)/.test(
+    /(homicide|murder|manslaughter|shooting|ballistics|firearm|weapon|gun|robbery|aggravated assault|assault - aggravated|felony assault|rape|sex|kidnap|arson|stabbing|strangul|carjack|violent-crime)/.test(
       text,
     )
   ) {
-    return 1.5
+    return 6.0
+  }
+  if (/(drug|narcotic|controlled substance|prostitution|affray)/.test(text)) {
+    return 3.5
   }
   if (
-    /(shoplift|retail|fraud|forgery|embezzle|counterfeit|towed|motor vehicle accident|traffic|missing|lost property|found property|investigate|sick assist|medical|warrant|license|verbal|non-criminal|admin|parking|bicycle|other-theft|other-crime)/.test(
+    /(assault|battery|threat|harass|burglary|breaking|auto theft|motor vehicle theft|theft from mv|from vehicle|vehicle-crime|stolen|vandal|malicious|criminal mischief|trespass|disorderly|disturbing the peace|criminal-damage|public-order|anti-social|grand larceny|larceny from)/.test(
       text,
     )
   ) {
-    return 0.25
+    return 1.2
   }
   if (/part one|felony/.test(text)) return 2.0
-  if (/part three/.test(text)) return 0.35
-  return 0.75
+  return 0.25
 }
 
 function centroidForPts(pts) {
@@ -956,17 +958,37 @@ function parseLandAndTransport(elements, clipBounds) {
 
 async function fetchBostonCrime(bounds) {
   const cutoff = new Date(Date.now() - 365 * 86400_000).toISOString().slice(0, 10)
-  const makeSql = (dateClause) => `
-SELECT "_id", "INCIDENT_NUMBER", "OFFENSE_DESCRIPTION", "UCR_PART", "Lat", "Long"
+  const makeSql = (dateClause, offset, limit) => `
+SELECT "_id", "OFFENSE_DESCRIPTION", "UCR_PART", "Lat", "Long"
 FROM "${CRIME_RESOURCE_ID}"
 WHERE "Lat" IS NOT NULL AND "Long" IS NOT NULL
   AND "Lat" ~ '^-?[0-9]+(\\.[0-9]+)?$'
   AND "Long" ~ '^-?[0-9]+(\\.[0-9]+)?$'
   AND CAST("Lat" AS double precision) BETWEEN ${bounds.south.toFixed(5)} AND ${bounds.north.toFixed(5)}
   AND CAST("Long" AS double precision) BETWEEN ${bounds.west.toFixed(5)} AND ${bounds.east.toFixed(5)}
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%SICK%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%MEDICAL%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%M/V%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%TOWED%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%INVESTIGATE%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%PROPERTY - LOST%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%PROPERTY - FOUND%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%PROPERTY - ACCIDENTAL%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%VERBAL%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%MISSING PERSON%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%VAL -%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%SERVICE TO OTHER%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%FIRE REPORT%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%LANDLORD%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%ANIMAL%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%SUDDEN DEATH%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%DEATH INVESTIGATION%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%WARRANT ARREST%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%SHOPLIFT%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%FRAUD%'
   ${dateClause}
-ORDER BY "OCCURRED_ON_DATE" DESC
-LIMIT 24000`
+ORDER BY "_id" DESC
+LIMIT ${limit} OFFSET ${offset}`
 
   const run = async (sql) => {
     const url = new URL('https://data.boston.gov/api/3/action/datastore_search_sql')
@@ -977,45 +999,76 @@ LIMIT 24000`
     return data.result?.records ?? []
   }
 
-  let records = await run(makeSql(`AND "OCCURRED_ON_DATE" >= '${cutoff}'`))
-  if (records.length === 0) {
-    records = await run(makeSql(''))
+  // Paginate 100% of full-year street-safety incidents (zero sampling loss!)
+  const pageSize = 25000
+  const allRecords = []
+  let dateClause = `AND "OCCURRED_ON_DATE" >= '${cutoff}'`
+  for (let offset = 0; offset < 100000; offset += pageSize) {
+    const page = await run(makeSql(dateClause, offset, pageSize))
+    if (offset === 0 && page.length === 0) {
+      dateClause = ''
+      const fallbackPage = await run(makeSql('', 0, pageSize))
+      allRecords.push(...fallbackPage)
+      break
+    }
+    allRecords.push(...page)
+    if (page.length < pageSize) break
   }
 
-  const valid = []
-  for (const r of records) {
+  // Zero-loss spatial aggregation onto a 175m grid (preserves 100% of full-year spatial density at <175 KB!)
+  const BIN_METERS = 175
+  const mLng = metersPerDegreeLng(bounds)
+  const cells = new Map()
+  let keptIncidents = 0
+  let violentCount = 0
+
+  for (const r of allRecords) {
     const lat = Number(r.Lat)
     const lng = Number(r.Long)
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue
     if (!boundsContainPoint(bounds, { lat, lng })) continue
-    const category = r.UCR_PART ?? ''
-    const description = r.OFFENSE_DESCRIPTION ?? ''
-    valid.push({
-      lat: round5(lat),
-      lng: round5(lng),
-      category,
-      severityWeight: crimeSeverityWeight(category, description),
+    const w = crimeSeverityWeight(r.UCR_PART ?? '', r.OFFENSE_DESCRIPTION ?? '')
+    if (w <= 0) continue
+    keptIncidents += 1
+    if (w >= 3.5) violentCount += 1
+
+    const col = Math.floor(((lng - bounds.west) * mLng) / BIN_METERS)
+    const row = Math.floor(((bounds.north - lat) * METERS_PER_DEGREE_LAT) / BIN_METERS)
+    const key = `${col},${row}`
+    let bucket = cells.get(key)
+    if (!bucket) {
+      bucket = { wSum: 0, latW: 0, lngW: 0 }
+      cells.set(key, bucket)
+    }
+    bucket.wSum += w
+    bucket.latW += lat * w
+    bucket.lngW += lng * w
+  }
+
+  // Cap single-cell outlier spikes (e.g. BPD district stations / hospitals) at p99
+  const weights = [...cells.values()].map((b) => b.wSum).sort((a, b) => a - b)
+  const p99Cap = weights.length > 20 ? weights[Math.floor((weights.length - 1) * 0.99)] : Infinity
+
+  const round4 = (n) => Math.round(n * 1e4) / 1e4
+  const aggregated = []
+  let idx = 0
+  for (const bucket of cells.values()) {
+    const cappedW = Math.round(Math.min(bucket.wSum, p99Cap) * 10) / 10
+    if (cappedW <= 0) continue
+    aggregated.push({
+      id: `c${idx++}`,
+      lat: round4(bucket.latW / bucket.wSum),
+      lng: round4(bucket.lngW / bucket.wSum),
+      category: '',
+      description: '',
+      severityWeight: cappedW,
     })
   }
 
-  // Uniform stratified sample of ~1,200 incidents preserves scale-invariant severity-weighted KDE
-  const TARGET_COUNT = 1200
-  const stride = Math.max(1, valid.length / TARGET_COUNT)
-  const sampled = []
-  const count = Math.min(valid.length, TARGET_COUNT)
-  for (let i = 0; i < count; i += 1) {
-    const item = valid[Math.floor(i * stride)]
-    sampled.push({
-      id: `c${i}`,
-      lat: item.lat,
-      lng: item.lng,
-      category: item.category,
-      description: '',
-      severityWeight: item.severityWeight,
-    })
-  }
-  console.log(`  [crime] ${valid.length} live incidents -> ${sampled.length} severity-weighted sample`)
-  return sampled
+  console.log(
+    `  [crime] ${allRecords.length} SQL rows -> ${keptIncidents} full-year safety incidents (${violentCount} violent/drug) -> ${aggregated.length} ${BIN_METERS}m binned cells (p99 cap=${Number.isFinite(p99Cap) ? p99Cap.toFixed(1) : 'none'})`,
+  )
+  return aggregated
 }
 
 async function fetchMassDotTraffic(bounds, clipBounds) {

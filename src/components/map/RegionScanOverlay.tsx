@@ -124,7 +124,7 @@ function buildOrganicMaskCanvas(
 ): void {
   targetCanvas.width = MASK_DIM
   targetCanvas.height = MASK_DIM
-  const ctx = targetCanvas.getContext('2d')
+  const ctx = targetCanvas.getContext('2d', { willReadFrequently: true })
   if (!ctx) {
     return
   }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Building2,
   Check,
@@ -19,6 +19,7 @@ import { EVALUATION_PROFILES, RESOLUTION_OPTIONS } from '../domain/config'
 import {
   formatCriterionLabel,
   formatDataOrigin,
+  formatDirectionalCheckpointName,
   formatGridMeters,
   formatProfileLabel,
   formatShortTimestamp,
@@ -147,6 +148,18 @@ export function SettingsContent({
   const [areaTab, setAreaTab] = useState<'strong' | 'growth'>('strong')
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [sourcesOpen, setSourcesOpen] = useState(false)
+  const sourcesWellRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!sourcesOpen || !sourcesWellRef.current) return
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    sourcesWellRef.current.scrollIntoView({
+      block: 'nearest',
+      behavior: reduced ? 'auto' : 'smooth',
+    })
+  }, [sourcesOpen])
 
   // Capability-gate optional criteria whose backing datasets are empty.
   const visibleCriteria = useMemo(
@@ -158,6 +171,11 @@ export function SettingsContent({
         return true
       }),
     [criteria, crimeDataMode, registryDataMode],
+  )
+
+  const enabledVisibleCount = useMemo(
+    () => visibleCriteria.reduce((acc, c) => acc + (c.enabled ? 1 : 0), 0),
+    [visibleCriteria],
   )
 
   const rankedAreas = useMemo(() => {
@@ -248,6 +266,7 @@ export function SettingsContent({
             const Icon = CRITERION_ICONS[criterion.id]
             const label = formatCriterionLabel(criterion.id, language)
             const weight = Math.max(0, Math.min(100, Math.round(criterion.weight)))
+            const isLastEnabled = criterion.enabled && enabledVisibleCount <= 1
             return (
               <div
                 key={criterion.id}
@@ -259,6 +278,7 @@ export function SettingsContent({
                     role="switch"
                     aria-checked={criterion.enabled}
                     aria-label={label}
+                    disabled={isLastEnabled}
                     className={`criterion-toggle-btn${criterion.enabled ? ' is-on' : ''}`}
                     onClick={() => onToggleCriterion(criterion.id)}
                   >
@@ -338,7 +358,9 @@ export function SettingsContent({
                   className="area-row"
                   onClick={() => onJumpToCheckpoint(cp)}
                 >
-                  <span className="area-row-name">{cp.name}</span>
+                  <span className="area-row-name">
+                    {formatDirectionalCheckpointName(cp.name, language)}
+                  </span>
                   <span className="area-row-score tabular-num" style={{ color: valueColor }}>
                     {displayValue}
                   </span>
@@ -572,7 +594,12 @@ export function SettingsContent({
               </div>
 
               {sourcesOpen && (
-                <div className="sources-detail-well" role="region" aria-label={copy.drawer.dataSources}>
+                <div
+                  ref={sourcesWellRef}
+                  className="sources-detail-well"
+                  role="region"
+                  aria-label={copy.drawer.dataSources}
+                >
                   {visibleStages.map((stageId) => {
                     const stage = loadStages[stageId]
                     return (

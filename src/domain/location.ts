@@ -16,6 +16,7 @@ import {
   simplifyPolygonRingMeters,
 } from './geo'
 import type {
+  AppLanguage,
   CityConfig,
   CountryCode,
   LatLng,
@@ -71,6 +72,167 @@ const CITY_ALIASES: Record<string, string> = {
   yekaterinburg: 'ru-yekaterinburg',
   ekaterinburg: 'ru-yekaterinburg',
   екатеринбург: 'ru-yekaterinburg',
+  сомервилль: 'ma-somerville',
+}
+
+const PRESET_LABELS_RU: Record<string, string> = {
+  'ma-boston': 'Бостон',
+  'ma-cambridge': 'Кембридж',
+  'ma-somerville': 'Сомервилл',
+  'ma-brookline': 'Бруклайн',
+  'ru-moscow': 'Москва',
+  'ru-saint-petersburg': 'Санкт-Петербург',
+  'ru-kazan': 'Казань',
+  'ru-yekaterinburg': 'Екатеринбург',
+}
+
+type GlobalCityEntry = {
+  id: string
+  enLabel: string
+  ruLabel: string
+  enSublabel: string
+  ruSublabel: string
+  query: string
+  aliases: string[]
+}
+
+const GLOBAL_CITY_SUGGESTIONS: GlobalCityEntry[] = [
+  {
+    id: 'city-ny-new-york',
+    enLabel: 'New York',
+    ruLabel: 'Нью-Йорк',
+    enSublabel: 'New York, USA',
+    ruSublabel: 'Нью-Йорк, США',
+    query: 'New York, NY',
+    aliases: ['new york', 'nyc', 'manhattan', 'brooklyn', 'нью-йорк', 'нью йорк', 'манхэттен', 'бруклин'],
+  },
+  {
+    id: 'city-ca-san-francisco',
+    enLabel: 'San Francisco',
+    ruLabel: 'Сан-Франциско',
+    enSublabel: 'California, USA',
+    ruSublabel: 'Калифорния, США',
+    query: 'San Francisco, CA',
+    aliases: ['san francisco', 'sf', 'сан-франциско', 'сан франциско'],
+  },
+  {
+    id: 'city-il-chicago',
+    enLabel: 'Chicago',
+    ruLabel: 'Чикаго',
+    enSublabel: 'Illinois, USA',
+    ruSublabel: 'Иллинойс, США',
+    query: 'Chicago, IL',
+    aliases: ['chicago', 'чикаго'],
+  },
+  {
+    id: 'city-gb-london',
+    enLabel: 'London',
+    ruLabel: 'Лондон',
+    enSublabel: 'United Kingdom',
+    ruSublabel: 'Великобритания',
+    query: 'London, UK',
+    aliases: ['london', 'лондон'],
+  },
+  {
+    id: 'city-ca-los-angeles',
+    enLabel: 'Los Angeles',
+    ruLabel: 'Лос-Анджелес',
+    enSublabel: 'California, USA',
+    ruSublabel: 'Калифорния, США',
+    query: 'Los Angeles, CA',
+    aliases: ['los angeles', 'la', 'лос-анджелес', 'лос анджелес'],
+  },
+  {
+    id: 'city-wa-seattle',
+    enLabel: 'Seattle',
+    ruLabel: 'Сиэтл',
+    enSublabel: 'Washington, USA',
+    ruSublabel: 'Вашингтон, США',
+    query: 'Seattle, WA',
+    aliases: ['seattle', 'сиэтл'],
+  },
+  {
+    id: 'city-dc-washington',
+    enLabel: 'Washington, DC',
+    ruLabel: 'Вашингтон',
+    enSublabel: 'District of Columbia, USA',
+    ruSublabel: 'Округ Колумбия, США',
+    query: 'Washington, DC',
+    aliases: ['washington', 'washington dc', 'вашингтон'],
+  },
+  {
+    id: 'city-fl-miami',
+    enLabel: 'Miami',
+    ruLabel: 'Майами',
+    enSublabel: 'Florida, USA',
+    ruSublabel: 'Флорида, США',
+    query: 'Miami, FL',
+    aliases: ['miami', 'майами'],
+  },
+  {
+    id: 'city-tx-austin',
+    enLabel: 'Austin',
+    ruLabel: 'Остин',
+    enSublabel: 'Texas, USA',
+    ruSublabel: 'Техас, США',
+    query: 'Austin, TX',
+    aliases: ['austin', 'остин'],
+  },
+  {
+    id: 'city-pa-philadelphia',
+    enLabel: 'Philadelphia',
+    ruLabel: 'Филадельфия',
+    enSublabel: 'Pennsylvania, USA',
+    ruSublabel: 'Пенсильвания, США',
+    query: 'Philadelphia, PA',
+    aliases: ['philadelphia', 'philly', 'филадельфия'],
+  },
+  {
+    id: 'city-fr-paris',
+    enLabel: 'Paris',
+    ruLabel: 'Париж',
+    enSublabel: 'France',
+    ruSublabel: 'Франция',
+    query: 'Paris, France',
+    aliases: ['paris', 'париж'],
+  },
+  {
+    id: 'city-de-berlin',
+    enLabel: 'Berlin',
+    ruLabel: 'Берлин',
+    enSublabel: 'Germany',
+    ruSublabel: 'Германия',
+    query: 'Berlin, Germany',
+    aliases: ['berlin', 'берлин'],
+  },
+  {
+    id: 'city-ru-novosibirsk',
+    enLabel: 'Novosibirsk',
+    ruLabel: 'Новосибирск',
+    enSublabel: 'Russia',
+    ruSublabel: 'Россия',
+    query: 'Novosibirsk',
+    aliases: ['novosibirsk', 'новосибирск'],
+  },
+  {
+    id: 'city-ru-nizhny-novgorod',
+    enLabel: 'Nizhny Novgorod',
+    ruLabel: 'Нижний Новгород',
+    enSublabel: 'Russia',
+    ruSublabel: 'Россия',
+    query: 'Nizhny Novgorod',
+    aliases: ['nizhny novgorod', 'нижний новгород'],
+  },
+]
+
+const formatPresetLabel = (city: CityConfig, language: AppLanguage): string =>
+  language === 'ru' ? (PRESET_LABELS_RU[city.id] ?? city.city) : city.city
+
+const formatPresetSublabel = (city: CityConfig, language: AppLanguage): string => {
+  if (language === 'ru') {
+    return city.countryCode === 'us' ? `${city.state}, США` : 'Россия'
+  }
+  return city.countryCode === 'us' ? `${city.state}, USA` : 'Russia'
 }
 
 /** Well-known Greater Boston ZIP fallback metadata (used for suggestions & offline resilience). */
@@ -407,15 +569,20 @@ const cityConfigFromNominatimPlace = (
   }
 }
 
-export function getSearchSuggestions(query: string): SearchSuggestion[] {
+export function getSearchSuggestions(
+  query: string,
+  language: AppLanguage = 'en',
+): SearchSuggestion[] {
   const trimmed = query.trim()
   const lower = trimmed.toLowerCase()
+  const usCountryLabel = language === 'ru' ? 'США' : 'USA'
+  const ruCountryLabel = language === 'ru' ? 'Россия' : 'Russia'
 
   if (!trimmed) {
     return CITY_OPTIONS.map((city) => ({
       id: city.id,
-      label: city.city,
-      sublabel: city.countryCode === 'us' ? `${city.state}, USA` : 'Russia',
+      label: formatPresetLabel(city, language),
+      sublabel: formatPresetSublabel(city, language),
       kind: 'preset',
       cityConfig: city,
       query: city.countryCode === 'us' ? `${city.city}, ${city.state}` : city.city,
@@ -433,7 +600,11 @@ export function getSearchSuggestions(query: string): SearchSuggestion[] {
       suggestions.push({
         id: `zip-${zip5}`,
         label: knownZip ? `${knownZip.city} (${zip5})` : `ZIP ${zip5}`,
-        sublabel: knownZip ? `${knownZip.state}, USA` : 'US Postal Code',
+        sublabel: knownZip
+          ? `${knownZip.state}, ${usCountryLabel}`
+          : language === 'ru'
+            ? 'Почтовый индекс США'
+            : 'US Postal Code',
         kind: 'zip',
         query: zip5,
       })
@@ -445,7 +616,7 @@ export function getSearchSuggestions(query: string): SearchSuggestion[] {
       suggestions.push({
         id: `zip-${zip}`,
         label: `${info.city} (${zip})`,
-        sublabel: `${info.state}, USA`,
+        sublabel: `${info.state}, ${usCountryLabel}`,
         kind: 'zip',
         query: zip,
       })
@@ -463,8 +634,8 @@ export function getSearchSuggestions(query: string): SearchSuggestion[] {
     if (preset) {
       suggestions.push({
         id: preset.id,
-        label: preset.city,
-        sublabel: preset.countryCode === 'us' ? `${preset.state}, USA` : 'Russia',
+        label: formatPresetLabel(preset, language),
+        sublabel: formatPresetSublabel(preset, language),
         kind: 'preset',
         cityConfig: preset,
         query: preset.countryCode === 'us' ? `${preset.city}, ${preset.state}` : preset.city,
@@ -473,12 +644,13 @@ export function getSearchSuggestions(query: string): SearchSuggestion[] {
     }
   }
 
-  // 3. Preset cities matching prefix or substring (English + aliases)
+  // 3. Preset cities matching prefix or substring (English + Russian + aliases)
   for (const city of CITY_OPTIONS) {
     if (seenIds.has(city.id)) continue
     const region = regionByCode.get(city.state.toUpperCase())
     const haystack = [
       city.city,
+      PRESET_LABELS_RU[city.id] ?? '',
       `${city.city}, ${city.state}`,
       region?.name ?? '',
       ...Object.entries(CITY_ALIASES)
@@ -491,8 +663,8 @@ export function getSearchSuggestions(query: string): SearchSuggestion[] {
     if (haystack.includes(lower)) {
       suggestions.push({
         id: city.id,
-        label: city.city,
-        sublabel: city.countryCode === 'us' ? `${city.state}, USA` : 'Russia',
+        label: formatPresetLabel(city, language),
+        sublabel: formatPresetSublabel(city, language),
         kind: 'preset',
         cityConfig: city,
         query: city.countryCode === 'us' ? `${city.city}, ${city.state}` : city.city,
@@ -501,10 +673,32 @@ export function getSearchSuggestions(query: string): SearchSuggestion[] {
     }
   }
 
-  // 4. Cross-state / cross-region major cities
+  // 4. Major US & global cities with Russian + English aliases
   const startsWithMatches: SearchSuggestion[] = []
   const includesMatches: SearchSuggestion[] = []
 
+  for (const entry of GLOBAL_CITY_SUGGESTIONS) {
+    if (seenIds.has(entry.id)) continue
+    const exactStart = entry.aliases.some((alias) => alias.startsWith(lower))
+    const anyMatch = exactStart || entry.aliases.some((alias) => alias.includes(lower))
+    if (!anyMatch) continue
+
+    const item: SearchSuggestion = {
+      id: entry.id,
+      label: language === 'ru' ? entry.ruLabel : entry.enLabel,
+      sublabel: language === 'ru' ? entry.ruSublabel : entry.enSublabel,
+      kind: 'city',
+      query: entry.query,
+    }
+    if (exactStart) {
+      startsWithMatches.push(item)
+    } else {
+      includesMatches.push(item)
+    }
+    seenIds.add(entry.id)
+  }
+
+  // 5. Cross-state / cross-region major cities
   for (const [regionCode, cities] of Object.entries(MAJOR_CITIES_BY_REGION)) {
     const region = regionByCode.get(regionCode)
     if (!region) continue
@@ -526,7 +720,7 @@ export function getSearchSuggestions(query: string): SearchSuggestion[] {
         startsWithMatches.push({
           id,
           label: cityName,
-          sublabel: region.countryCode === 'us' ? `${region.name}, USA` : 'Russia',
+          sublabel: region.countryCode === 'us' ? `${region.name}, ${usCountryLabel}` : ruCountryLabel,
           kind: 'city',
           query: fullLabel,
         })
@@ -535,7 +729,7 @@ export function getSearchSuggestions(query: string): SearchSuggestion[] {
         includesMatches.push({
           id,
           label: cityName,
-          sublabel: region.countryCode === 'us' ? `${region.name}, USA` : 'Russia',
+          sublabel: region.countryCode === 'us' ? `${region.name}, ${usCountryLabel}` : ruCountryLabel,
           kind: 'city',
           query: fullLabel,
         })

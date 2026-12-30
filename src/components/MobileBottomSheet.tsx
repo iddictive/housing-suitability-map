@@ -1,13 +1,26 @@
 import { useRef, useState } from 'react'
 import { Pin } from 'lucide-react'
 import { formatCoords, formatHeroBand, formatSnappedNote, getCopy } from '../domain/i18n'
-import type { AppLanguage, LatLng, PointAnalysis } from '../domain/types'
+import type { AppLanguage, LatLng, LayerMode, PointAnalysis } from '../domain/types'
 
 function scoreTextToken(score: number): string {
   if (score >= 70) return 'var(--tone-strong)'
   if (score >= 52) return 'var(--tone-balanced)'
   if (score >= 36) return 'var(--tone-caution)'
   return 'var(--tone-unsuitable)'
+}
+
+function riskTextToken(risk: number): string {
+  if (risk >= 65) return 'var(--tone-unsuitable)'
+  if (risk >= 45) return 'var(--tone-caution)'
+  if (risk >= 25) return 'var(--tone-balanced)'
+  return 'var(--tone-strong)'
+}
+
+function growthTextToken(value: number): string {
+  if (value >= 65) return 'var(--tone-growth-high)'
+  if (value >= 40) return 'var(--tone-growth-mid)'
+  return 'var(--tone-growth-low)'
 }
 
 export type SheetDetent = 'peek' | 'half' | 'full'
@@ -20,6 +33,7 @@ export type MobileBottomSheetProps = {
   areaTitle: string
   selectedPoint: LatLng
   analysis: PointAnalysis | null
+  layerMode: LayerMode
   isPinned: boolean
   language: AppLanguage
   onChangeDetent: (detent: SheetDetent) => void
@@ -38,6 +52,7 @@ export function MobileBottomSheet({
   areaTitle,
   selectedPoint,
   analysis,
+  layerMode,
   isPinned,
   language,
   onChangeDetent,
@@ -154,10 +169,31 @@ export function MobileBottomSheet({
     }
   }
 
+  const peekMetricValue = analysis
+    ? layerMode === 'risk'
+      ? Math.round(analysis.riskScore)
+      : layerMode === 'opportunity'
+        ? Math.round(analysis.opportunityScore)
+        : Math.round(analysis.score)
+    : null
+
+  const peekMetricColor =
+    peekMetricValue === null
+      ? undefined
+      : layerMode === 'risk'
+        ? riskTextToken(peekMetricValue)
+        : layerMode === 'opportunity'
+          ? growthTextToken(peekMetricValue)
+          : scoreTextToken(peekMetricValue)
+
   const peekSubtitle = analysis
     ? analysis.snappedFrom
       ? formatSnappedNote(analysis.snappedFrom.distanceMeters, language)
-      : formatHeroBand(analysis, language)
+      : layerMode === 'risk'
+        ? copy.layers.risk
+        : layerMode === 'opportunity'
+          ? copy.layers.opportunity
+          : formatHeroBand(analysis, language)
     : formatCoords(selectedPoint)
 
   return (
@@ -200,12 +236,12 @@ export function MobileBottomSheet({
               onChangeDetent(detent === 'peek' ? 'half' : 'peek')
             }}
           >
-            {analysis ? (
+            {analysis && peekMetricValue !== null ? (
               <span
                 className="mobile-peek-score tabular-num"
-                style={{ color: scoreTextToken(analysis.score) }}
+                style={{ color: peekMetricColor }}
               >
-                {Math.round(analysis.score)}
+                {peekMetricValue}
               </span>
             ) : (
               <span className="mobile-peek-score-skeleton" aria-hidden="true" />

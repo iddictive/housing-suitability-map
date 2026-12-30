@@ -212,44 +212,51 @@ export const parkStrengthFromArea = (areaSqm = 0): number => {
 }
 
 /**
- * Classifies crime offense severity so violent/high-hazard street crimes outweigh
- * retail shoplifting or administrative police reports.
+ * Classifies street-safety crime severity so violent, firearm, robbery, and open-air
+ * drug offenses drive residential safety while non-safety police logs (sick assists,
+ * medical calls, towed cars, fender-benders, lost property, retail shoplifting, fraud)
+ * return 0 and are excluded from residential safety scoring.
  */
 export const crimeSeverityWeight = (category = '', description = ''): number => {
   const text = `${category} ${description}`.toLowerCase()
 
+  // 0.0 -> Exclude non-safety administrative/medical/traffic/retail-loss logs completely
   if (
-    /(homicide|murder|manslaughter|shooting|firearm|weapon|gun|robbery|aggravated assault|felony assault|assault|rape|sex|kidnap|arson|drug|narcotic|controlled substance|prostitution|violent|strangul|stabbing|battery)/.test(
+    /(sick assist|sick\/injured|medical|towed|towing|motor vehicle accident|m\/v accident|m\/v -|m\/v plates|val -|violation of auto law|traffic collision|traffic|lost\/ missing|lost property|found property|property - lost|property - found|property - accidental|investigate person|investigate property|missing person|verbal dispute|service to other|sudden death|death investigation|fire report|landlord|animal incident|license premise|warrant arrest|recovered - mv|recovered vehicle|case closure|courtesy report|non-criminal|administrative|parking|shoplift|fraud|forgery|counterfeit|embezzle|bicycle|theft from building|larceny all others|petit larceny|other-theft|other-crime)/.test(
       text,
     )
   ) {
-    return 3.0
+    return 0
   }
 
+  // 6.0 -> Severe felony violent / firearm / shooting / robbery / sex offense / arson
   if (
-    /(burglary|breaking|auto theft|motor vehicle theft|stolen|vandal|malicious|trespass|harass|threat|disorderly|grand larceny|larceny from|felony|anti-social|criminal-damage|public-order)/.test(
+    /(homicide|murder|manslaughter|shooting|ballistics|firearm|weapon|gun|robbery|aggravated assault|assault - aggravated|felony assault|rape|sex|kidnap|arson|stabbing|strangul|carjack|violent-crime)/.test(
       text,
     )
   ) {
-    return 1.5
+    return 6.0
   }
 
+  // 3.5 -> Open-air drug markets / narcotics / prostitution / affray
+  if (/(drug|narcotic|controlled substance|prostitution|affray)/.test(text)) {
+    return 3.5
+  }
+
+  // 1.2 -> Street safety / simple assault / threats / burglary / auto theft / car break-in / vandalism
   if (
-    /(shoplift|retail|fraud|forgery|embezzle|counterfeit|towed|motor vehicle accident|traffic|missing|lost property|found property|investigate|sick assist|medical|warrant|license|verbal|non-criminal|admin|parking|bicycle|other-theft|other-crime)/.test(
+    /(assault|battery|threat|harass|burglary|breaking|auto theft|motor vehicle theft|theft from mv|from vehicle|vehicle-crime|stolen|vandal|malicious|criminal mischief|trespass|disorderly|disturbing the peace|criminal-damage|public-order|anti-social|grand larceny|larceny from)/.test(
       text,
     )
   ) {
-    return 0.25
+    return 1.2
   }
 
   if (/part one|felony/.test(text)) {
     return 2.0
   }
-  if (/part three/.test(text)) {
-    return 0.35
-  }
 
-  return 0.75
+  return 0.25
 }
 
 export const canServeFromBostonSeed = (bounds: MapBounds): boolean =>
@@ -1293,6 +1300,19 @@ WHERE "Lat" IS NOT NULL
   AND "Long" ~ '^-?[0-9]+(\\.[0-9]+)?$'
   AND CAST("Lat" AS double precision) BETWEEN ${bounds.south.toFixed(5)} AND ${bounds.north.toFixed(5)}
   AND CAST("Long" AS double precision) BETWEEN ${bounds.west.toFixed(5)} AND ${bounds.east.toFixed(5)}
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%SICK%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%MEDICAL%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%M/V%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%TOWED%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%INVESTIGATE%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%PROPERTY - LOST%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%PROPERTY - FOUND%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%PROPERTY - ACCIDENTAL%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%VERBAL%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%MISSING PERSON%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%VAL -%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%SHOPLIFT%'
+  AND "OFFENSE_DESCRIPTION" NOT ILIKE '%FRAUD%'
   ${dateClause}
 ORDER BY "OCCURRED_ON_DATE" DESC
 LIMIT 25000`
@@ -1329,15 +1349,17 @@ const fetchBostonPdCrime = async (
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || !boundsContainPoint(bounds, { lat, lng })) {
       continue
     }
-    const category = record.UCR_PART ?? 'Incident'
+    const category = record.UCR_PART ?? ''
     const description = record.OFFENSE_DESCRIPTION ?? ''
+    const severityWeight = crimeSeverityWeight(category, description)
+    if (severityWeight <= 0) continue
     out.push({
       id: record.INCIDENT_NUMBER ?? String(record._id),
       lat,
       lng,
       category,
       description,
-      severityWeight: crimeSeverityWeight(category, description),
+      severityWeight,
     })
   }
   return out
@@ -1363,7 +1385,11 @@ const fetchSocrataCrime = async (
   const out: CrimeIncident[] = []
   for (let i = 0; i < rows.length; i += 1) {
     const incident = parseRow(rows[i], i)
-    if (incident && boundsContainPoint(bounds, incident)) {
+    if (
+      incident &&
+      (incident.severityWeight ?? 0) > 0 &&
+      boundsContainPoint(bounds, incident)
+    ) {
       out.push(incident)
     }
   }
@@ -1374,7 +1400,7 @@ const fetchNycCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<Cr
   fetchSocrataCrime(
     'https://data.cityofnewyork.us/resource/5uac-w243.json',
     'cmplnt_num,ofns_desc,law_cat_cd,latitude,longitude',
-    `latitude between ${bounds.south.toFixed(5)} and ${bounds.north.toFixed(5)} AND longitude between ${bounds.west.toFixed(5)} and ${bounds.east.toFixed(5)}`,
+    `latitude between ${bounds.south.toFixed(5)} and ${bounds.north.toFixed(5)} AND longitude between ${bounds.west.toFixed(5)} and ${bounds.east.toFixed(5)} AND ofns_desc != 'PETIT LARCENY' AND ofns_desc != 'VEHICLE AND TRAFFIC LAWS'`,
     'cmplnt_fr_dt DESC',
     6000,
     signal,
@@ -1383,25 +1409,27 @@ const fetchNycCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<Cr
       const lat = Number(row.latitude)
       const lng = Number(row.longitude)
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
-      const category = String(row.law_cat_cd ?? 'Incident')
+      const category = String(row.law_cat_cd ?? '')
       const description = String(row.ofns_desc ?? '')
+      const severityWeight = crimeSeverityWeight(category, description)
+      if (severityWeight <= 0) return null
       return {
         id: String(row.cmplnt_num ?? `nyc-${idx}`),
         lat,
         lng,
         category,
         description,
-        severityWeight: crimeSeverityWeight(category, description),
+        severityWeight,
       }
     },
   )
 
 const fetchSfCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<CrimeIncident[]> => {
-  const cutoff = new Date(Date.now() - 240 * 24 * 60 * 60 * 1000).toISOString().slice(0, 19)
+  const cutoff = new Date(Date.now() - 300 * 24 * 60 * 60 * 1000).toISOString().slice(0, 19)
   return fetchSocrataCrime(
     'https://data.sfgov.org/resource/wg3w-h783.json',
     'incident_id,incident_category,incident_subcategory,latitude,longitude',
-    `incident_datetime >= '${cutoff}' AND latitude between ${bounds.south.toFixed(5)} and ${bounds.north.toFixed(5)} AND longitude between ${bounds.west.toFixed(5)} and ${bounds.east.toFixed(5)}`,
+    `incident_datetime >= '${cutoff}' AND latitude between ${bounds.south.toFixed(5)} and ${bounds.north.toFixed(5)} AND longitude between ${bounds.west.toFixed(5)} and ${bounds.east.toFixed(5)} AND incident_category NOT IN ('Non-Criminal','Lost Property','Missing Person','Traffic Collision','Recovered Vehicle','Warrant','Case Closure','Courtesy Report','Fraud','Forgery And Counterfeiting','Other Miscellaneous')`,
     'incident_datetime DESC',
     6000,
     signal,
@@ -1410,15 +1438,17 @@ const fetchSfCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<Cri
       const lat = Number(row.latitude)
       const lng = Number(row.longitude)
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
-      const category = String(row.incident_category ?? 'Incident')
+      const category = String(row.incident_category ?? '')
       const description = String(row.incident_subcategory ?? '')
+      const severityWeight = crimeSeverityWeight(category, description)
+      if (severityWeight <= 0) return null
       return {
         id: String(row.incident_id ?? `sf-${idx}`),
         lat,
         lng,
         category,
         description,
-        severityWeight: crimeSeverityWeight(category, description),
+        severityWeight,
       }
     },
   )
@@ -1529,13 +1559,15 @@ const fetchDcCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<Cri
       continue
     }
     const offense = String(attr.OFFENSE ?? 'Incident')
+    const severityWeight = crimeSeverityWeight(offense, offense)
+    if (severityWeight <= 0) continue
     out.push({
       id: String(attr.CCN ?? `dc-${idx}`),
       lat,
       lng,
       category: offense,
       description: offense,
-      severityWeight: crimeSeverityWeight(offense, offense),
+      severityWeight,
     })
   }
   return out
@@ -1560,13 +1592,15 @@ const fetchUkPoliceCrime = async (signal: AbortSignal, bounds: MapBounds): Promi
       continue
     }
     const category = row.category ?? 'crime'
+    const severityWeight = crimeSeverityWeight(category, category)
+    if (severityWeight <= 0) continue
     out.push({
       id: String(row.id ?? `uk-${i}`),
       lat,
       lng,
       category,
       description: category,
-      severityWeight: crimeSeverityWeight(category, category),
+      severityWeight,
     })
   }
   return out
@@ -1582,7 +1616,7 @@ export const fetchCrimeIncidents = async (
   force = false,
 ): Promise<CrimeIncident[]> =>
   cachedRequest<CrimeIncident[]>(
-    `crime-v2:${boundsCachePart(bounds)}`,
+    `crime-v3:${boundsCachePart(bounds)}`,
     async () => {
       if (boundsIntersect(bounds, BOSTON_BOUNDS)) {
         return fetchBostonPdCrime(signal, bounds)

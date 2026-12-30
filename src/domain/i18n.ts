@@ -127,6 +127,26 @@ export type AppCopy = {
     nightlife: string
     center: string
   }
+  genericPlaces: {
+    park: string
+    store: string
+    venue: string
+    station: string
+    supermarket: string
+    cafe: string
+    bakery: string
+    pharmacy: string
+    library: string
+    school: string
+    selectedArea: string
+  }
+  directions: {
+    center: string
+    north: string
+    south: string
+    east: string
+    west: string
+  }
   units: {
     meters: string
     kilometers: string
@@ -243,8 +263,8 @@ const COPY: Record<AppLanguage, AppCopy> = {
       collapseSheet: 'Collapse details',
     },
     status: {
-      updatingLive: 'Updating live data...',
-      calculating: 'Calculating map...',
+      updatingLive: 'Updating live data',
+      calculating: 'Computing map',
       fallbackNotice: 'Live layer unavailable, showing cached data',
       liveUnavailable: 'Some live sources could not be reached',
       drawHint: 'Drag on the map to select a custom area',
@@ -327,6 +347,26 @@ const COPY: Record<AppLanguage, AppCopy> = {
       airport: 'Airport',
       nightlife: 'Nightlife',
       center: 'to center',
+    },
+    genericPlaces: {
+      park: 'Park',
+      store: 'Store',
+      venue: 'Venue',
+      station: 'Station',
+      supermarket: 'Supermarket',
+      cafe: 'Cafe',
+      bakery: 'Bakery',
+      pharmacy: 'Pharmacy',
+      library: 'Library',
+      school: 'School',
+      selectedArea: 'Selected area',
+    },
+    directions: {
+      center: 'Center',
+      north: 'North',
+      south: 'South',
+      east: 'East',
+      west: 'West',
     },
     units: {
       meters: 'm',
@@ -446,8 +486,8 @@ const COPY: Record<AppLanguage, AppCopy> = {
       collapseSheet: 'Свернуть детали',
     },
     status: {
-      updatingLive: 'Обновление данных...',
-      calculating: 'Расчет карты...',
+      updatingLive: 'Обновление данных',
+      calculating: 'Расчёт карты',
       fallbackNotice: 'Live-слой недоступен, показан кэш',
       liveUnavailable: 'Часть источников недоступна',
       drawHint: 'Проведите по карте, чтобы выделить область',
@@ -530,6 +570,26 @@ const COPY: Record<AppLanguage, AppCopy> = {
       airport: 'Аэропорт',
       nightlife: 'Ночная зона',
       center: 'до центра',
+    },
+    genericPlaces: {
+      park: 'Парк',
+      store: 'Магазин',
+      venue: 'Заведение',
+      station: 'Станция',
+      supermarket: 'Супермаркет',
+      cafe: 'Кафе',
+      bakery: 'Пекарня',
+      pharmacy: 'Аптека',
+      library: 'Библиотека',
+      school: 'Школа',
+      selectedArea: 'Выбранная область',
+    },
+    directions: {
+      center: 'центр',
+      north: 'север',
+      south: 'юг',
+      east: 'восток',
+      west: 'запад',
     },
     units: {
       meters: 'м',
@@ -632,11 +692,79 @@ export function formatStageStatus(status: LoadStageStatus, lang: AppLanguage): s
   return COPY[lang].stageStatuses[status]
 }
 
-export function formatCityDisplay(city: CityConfig): string {
+const RU_CITY_DISPLAY: Record<string, string> = {
+  'ma-boston': 'Бостон, MA',
+  'ma-cambridge': 'Кембридж, MA',
+  'ma-somerville': 'Сомервилл, MA',
+  'ma-brookline': 'Бруклайн, MA',
+  'ru-moscow': 'Москва',
+  'ru-saint-petersburg': 'Санкт-Петербург',
+  'ru-kazan': 'Казань',
+  'ru-yekaterinburg': 'Екатеринбург',
+}
+
+export function formatCityDisplay(city: CityConfig, lang: AppLanguage = 'en'): string {
+  if (city.city.trim().toLowerCase() === 'selected area') {
+    return COPY[lang].genericPlaces.selectedArea
+  }
+  if (lang === 'ru' && RU_CITY_DISPLAY[city.id]) {
+    return RU_CITY_DISPLAY[city.id]
+  }
   if (city.countryCode === 'us' && city.state) {
     return `${city.city}, ${city.state}`
   }
   return city.city
+}
+
+const DIRECTION_EXACT_RE = /^(center|north|south|east|west)$/i
+const DIRECTION_SUFFIX_RE = /^(.+?)\s+(center|north|south|east|west)$/i
+
+export function formatDirectionalCheckpointName(name: string, lang: AppLanguage): string {
+  const trimmed = name.trim()
+  if (lang !== 'ru') return trimmed
+  const dirs = COPY.ru.directions
+  const exact = trimmed.match(DIRECTION_EXACT_RE)
+  if (exact) {
+    const key = exact[1].toLowerCase() as keyof typeof dirs
+    const word = dirs[key]
+    return word.charAt(0).toUpperCase() + word.slice(1)
+  }
+  const suffixed = trimmed.match(DIRECTION_SUFFIX_RE)
+  if (suffixed) {
+    const prefix = suffixed[1].trim()
+    const key = suffixed[2].toLowerCase() as keyof typeof dirs
+    return `${prefix}, ${dirs[key]}`
+  }
+  return trimmed
+}
+
+export function getLayerMetricLabels(lang: AppLanguage): Record<LayerMode, string> {
+  return COPY[lang].layers
+}
+
+export function unicodeSlugify(value: string): string {
+  const cleaned = value
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '')
+  return cleaned || 'point'
+}
+
+function localizeGenericPlaceName(name: string, lang: AppLanguage): string {
+  const normalized = name.trim().toLowerCase()
+  const places = COPY[lang].genericPlaces
+  if (normalized === 'park' || normalized === 'park area') return places.park
+  if (normalized === 'store' || normalized === 'shop' || normalized === 'convenience') return places.store
+  if (normalized === 'supermarket') return places.supermarket
+  if (normalized === 'venue' || normalized === 'bar' || normalized === 'pub') return places.venue
+  if (normalized === 'station' || normalized === 'stop' || normalized === 'transit') return places.station
+  if (normalized === 'cafe') return places.cafe
+  if (normalized === 'bakery') return places.bakery
+  if (normalized === 'pharmacy') return places.pharmacy
+  if (normalized === 'library') return places.library
+  if (normalized === 'school') return places.school
+  return name.trim()
 }
 
 function localizeGenericSourceName(name: string, lang: AppLanguage): string {
@@ -647,7 +775,7 @@ function localizeGenericSourceName(name: string, lang: AppLanguage): string {
   if (normalized === 'rail' || normalized === 'railway') return sources.rail
   if (normalized === 'airport') return sources.airport
   if (normalized === 'nightlife') return sources.nightlife
-  return name.trim()
+  return localizeGenericPlaceName(name, lang)
 }
 
 /**
@@ -719,6 +847,8 @@ export function formatFactorDetail(factor: FactorBreakdown, lang: AppLanguage): 
   const distText =
     typeof metrics.distanceMeters === 'number' ? formatDistance(metrics.distanceMeters, lang) : null
   const placeName = metrics.nearestName?.trim()
+    ? localizeGenericPlaceName(metrics.nearestName, lang)
+    : null
 
   if (placeName && distText) {
     return `${placeName}, ${distText}`

@@ -143,7 +143,7 @@ function rasterizeFieldToOffscreen(
 
   rawCanvas.width = cols
   rawCanvas.height = rows
-  const rawCtx = rawCanvas.getContext('2d')
+  const rawCtx = rawCanvas.getContext('2d', { willReadFrequently: true })
   if (!rawCtx) {
     return false
   }
@@ -310,7 +310,7 @@ function rasterizeFieldToOffscreen(
   smoothCanvas.width = targetW
   smoothCanvas.height = targetH
 
-  const smoothCtx = smoothCanvas.getContext('2d')
+  const smoothCtx = smoothCanvas.getContext('2d', { willReadFrequently: true })
   if (!smoothCtx) {
     return false
   }

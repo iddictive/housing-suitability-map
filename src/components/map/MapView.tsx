@@ -20,7 +20,7 @@ import {
   useMap,
   useMapEvents,
 } from 'react-leaflet'
-import { cssColorForScore } from '../../domain/colorScale'
+import { cssColorForLayerValue, cssColorForScore } from '../../domain/colorScale'
 import type {
   AppLanguage,
   BasemapStyle,
@@ -1037,21 +1037,25 @@ function MapInteractionHandler({
   onSelectPoint,
   onDraftRegion,
   onSelectRegion,
+  onCancelRegionSelect,
 }: {
   isRegionSelectMode: boolean
   onSelectPoint: (point: LatLng) => void
   onDraftRegion: (bounds: MapBounds | null) => void
   onSelectRegion: (bounds: MapBounds) => void
+  onCancelRegionSelect: () => void
 }) {
   const map = useMap()
   const lastRegionEndRef = useRef(0)
 
   const onDraftRef = useRef(onDraftRegion)
   const onSelectRegionRef = useRef(onSelectRegion)
+  const onCancelRegionSelectRef = useRef(onCancelRegionSelect)
   useEffect(() => {
     onDraftRef.current = onDraftRegion
     onSelectRegionRef.current = onSelectRegion
-  }, [onDraftRegion, onSelectRegion])
+    onCancelRegionSelectRef.current = onCancelRegionSelect
+  }, [onCancelRegionSelect, onDraftRegion, onSelectRegion])
 
   useMapEvents({
     click(event) {
@@ -1179,11 +1183,22 @@ function MapInteractionHandler({
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && activePointerId !== null) {
+      if (event.key !== 'Escape') {
+        return
+      }
+      if (activePointerId !== null) {
+        try {
+          if (container.hasPointerCapture(activePointerId)) {
+            container.releasePointerCapture(activePointerId)
+          }
+        } catch {
+          // Ignore release errors
+        }
         activePointerId = null
         startLatLng = null
         onDraftRef.current(null)
       }
+      onCancelRegionSelectRef.current()
     }
 
     container.addEventListener('pointerdown', handlePointerDown)
@@ -1191,7 +1206,7 @@ function MapInteractionHandler({
     window.addEventListener('pointerup', handlePointerUp)
     window.addEventListener('pointercancel', handlePointerCancel)
     container.addEventListener('touchmove', handleTouchMove, { passive: false })
-    window.addEventListener('keydown', handleKeyDown)
+    window.addEventListener('keydown', handleKeyDown, true)
 
     return () => {
       container.removeEventListener('pointerdown', handlePointerDown)
@@ -1199,7 +1214,7 @@ function MapInteractionHandler({
       window.removeEventListener('pointerup', handlePointerUp)
       window.removeEventListener('pointercancel', handlePointerCancel)
       container.removeEventListener('touchmove', handleTouchMove)
-      window.removeEventListener('keydown', handleKeyDown)
+      window.removeEventListener('keydown', handleKeyDown, true)
       container.style.touchAction = prevTouchAction
       container.classList.remove('region-selecting')
       map.dragging.enable()
@@ -1220,6 +1235,16 @@ type PoiClusterBucket = {
   singlePoi: Poi | null
   dominantCategory: PoiCategory
   countsByCategory: Partial<Record<PoiCategory, number>>
+}
+
+const GENERIC_POI_NAMES = new Set(['park', 'store', 'venue', 'station', 'grocery', 'transit'])
+
+function formatPoiDisplayName(poi: Poi, categoryLabels: Record<PoiCategory, string>): string {
+  const trimmed = poi.name.trim()
+  if (!trimmed || GENERIC_POI_NAMES.has(trimmed.toLowerCase())) {
+    return categoryLabels[poi.category]
+  }
+  return trimmed
 }
 
 function PoiMarkersLayer({
@@ -1360,26 +1385,33 @@ function PoiMarkersLayer({
 
   return (
     <>
-      {individualPois.map((poi) => (
-        <CircleMarker
-          center={[poi.lat, poi.lng]}
-          key={poi.id}
-          pathOptions={{
-            color: ringColor,
-            fillColor: POI_CATEGORY_COLORS[poi.category],
-            fillOpacity: 0.92,
-            opacity: 0.95,
-            weight: 1.5,
-          }}
-          radius={dotRadius}
-        >
-          <Tooltip className="map-poi-tooltip" direction="top" offset={[0, -6]}>
-            <span>
-              <strong>{poi.name}</strong>, {categoryLabels[poi.category]}
-            </span>
-          </Tooltip>
-        </CircleMarker>
-      ))}
+      {individualPois.map((poi) => {
+        const displayName = formatPoiDisplayName(poi, categoryLabels)
+        const categoryLabel = categoryLabels[poi.category]
+        const showCategorySuffix = displayName.toLowerCase() !== categoryLabel.toLowerCase()
+
+        return (
+          <CircleMarker
+            center={[poi.lat, poi.lng]}
+            key={poi.id}
+            pathOptions={{
+              color: ringColor,
+              fillColor: POI_CATEGORY_COLORS[poi.category],
+              fillOpacity: 0.92,
+              opacity: 0.95,
+              weight: 1.5,
+            }}
+            radius={dotRadius}
+          >
+            <Tooltip className="map-poi-tooltip" direction="top" offset={[0, -6]}>
+              <span>
+                <strong>{displayName}</strong>
+                {showCategorySuffix ? `, ${categoryLabel}` : ''}
+              </span>
+            </Tooltip>
+          </CircleMarker>
+        )
+      })}
 
       {clusters.map((cluster) => {
         const color = POI_CATEGORY_COLORS[cluster.dominantCategory]
@@ -1506,6 +1538,8 @@ export function MapView({
   flyToTarget,
   recenterSeq,
   isDataUpdating = false,
+  selectedBandLabel,
+  layerMetricLabels,
   categoryLabels,
   controlsTooltips,
   legendLabels,
@@ -1545,13 +1579,36 @@ export function MapView({
     )
   }, [city, isMobile])
 
-  const selectedScorePercent = selectedAnalysis ? toScorePercent(selectedAnalysis.score) : null
+  const selectedPinMetric = useMemo(() => {
+    if (!selectedAnalysis) {
+      return null
+    }
+    if (layerMode === 'risk') {
+      const value = toScorePercent(selectedAnalysis.riskScore)
+      return {
+        value,
+        color: cssColorForLayerValue('risk', value / 100),
+        label: layerMetricLabels?.risk ?? 'Risk',
+      }
+    }
+    if (layerMode === 'opportunity') {
+      const value = toScorePercent(selectedAnalysis.opportunityScore)
+      return {
+        value,
+        color: cssColorForLayerValue('opportunity', value / 100),
+        label: layerMetricLabels?.opportunity ?? 'Potential',
+      }
+    }
+    const value = toScorePercent(selectedAnalysis.score)
+    return {
+      value,
+      color: cssColorForScore(value),
+      label: selectedBandLabel ?? selectedAnalysis.label,
+    }
+  }, [layerMetricLabels, layerMode, selectedAnalysis, selectedBandLabel])
+
   const selectedPinColor =
-    selectedScorePercent !== null
-      ? cssColorForScore(selectedScorePercent)
-      : theme === 'dark'
-        ? '#f2f2f2'
-        : '#161616'
+    selectedPinMetric?.color ?? (theme === 'dark' ? '#f2f2f2' : '#161616')
 
   const selectedPinIcon = useMemo(
     () => createSelectedPinIcon(selectedPinColor, theme),
@@ -1606,6 +1663,7 @@ export function MapView({
 
         <MapInteractionHandler
           isRegionSelectMode={isRegionSelectMode}
+          onCancelRegionSelect={onToggleRegionSelect}
           onDraftRegion={onDraftRegion}
           onSelectPoint={onSelectPoint}
           onSelectRegion={onSelectRegion}
@@ -1668,10 +1726,10 @@ export function MapView({
           position={[selectedPoint.lat, selectedPoint.lng]}
           zIndexOffset={1000}
         >
-          {selectedAnalysis ? (
+          {selectedPinMetric ? (
             <Tooltip className="map-pin-tooltip" direction="top" offset={[0, -16]}>
               <span>
-                <strong>{selectedScorePercent}</strong> {selectedAnalysis.label}
+                <strong>{selectedPinMetric.value}</strong> {selectedPinMetric.label}
               </span>
             </Tooltip>
           ) : null}

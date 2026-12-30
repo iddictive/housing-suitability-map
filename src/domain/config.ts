@@ -586,8 +586,8 @@ export type ScoreBandDefinition = {
  * replacing the harsh neon rainbow ramp.
  */
 export const SCORE_BANDS: readonly ScoreBandDefinition[] = [
-  { id: 'non-residential', min: 0, max: 10, range: '0-10', label: 'Non-residential', color: '#a8332a', rgb: [168, 51, 42] },
-  { id: 'critical', min: 11, max: 20, range: '11-20', label: 'Critical', color: '#c04034', rgb: [192, 64, 52] },
+  { id: 'non-residential', min: 0, max: 0, range: '0', label: 'Non-residential', color: '#a8332a', rgb: [168, 51, 42] },
+  { id: 'critical', min: 1, max: 20, range: '1-20', label: 'Critical', color: '#c04034', rgb: [192, 64, 52] },
   { id: 'very-poor', min: 21, max: 30, range: '21-30', label: 'Very poor', color: '#d15a3b', rgb: [209, 90, 59] },
   { id: 'poor', min: 31, max: 40, range: '31-40', label: 'Poor', color: '#df7d3a', rgb: [223, 125, 58] },
   { id: 'below-average', min: 41, max: 50, range: '41-50', label: 'Below average', color: '#e5a33c', rgb: [229, 163, 60] },

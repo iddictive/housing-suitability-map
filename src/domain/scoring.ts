@@ -20,7 +20,6 @@ import {
   computePointsBbox,
   decodeBitmaskBase64,
   expandBoundsMeters,
-  fieldBounds,
   latLngToMeters,
   metersPerDegreeLngForBounds,
   pointInLatLngRing,
@@ -67,9 +66,12 @@ import type {
   VerdictTone,
 } from './types'
 
-export const CRIME_KDE_SIGMA_METERS = CRIME_RADIUS_METERS * 0.45
+export const CRIME_KDE_SIGMA_METERS = 160
+const CRIME_LOCAL_RADIUS_METERS = 380
+const CRIME_NBHD_SIGMA_METERS = 380
+const CRIME_NBHD_RADIUS_METERS = 860
 
-const CRIME_COVERAGE_RADIUS_METERS = 750
+const CRIME_COVERAGE_RADIUS_METERS = 650
 const INDUSTRIAL_HAZARD_RADIUS_METERS = 540
 const INDUSTRIAL_HAZARD_MIN_AREA_SQM = 20_000
 const NOISE_COMPLAINT_SIGMA_METERS = 110
@@ -1030,6 +1032,9 @@ const computeOpportunity = (
 }
 
 const MAX_SNAP_RADIUS_METERS = 1_500
+const MIN_SNAP_COVERAGE = 0.12
+const MIN_HABITABLE_RELATIVE_SCORE = 0.04
+const MIN_HABITABLE_ABSOLUTE_SCORE = 0.02
 
 const CIVIC_SOFT_CAP = 0.78
 const COMMERCIAL_SOFT_CAP = 0.76
@@ -1681,34 +1686,49 @@ export class ScoringEngine {
       500,
     )
 
-    // 3. Severity-weighted Crime, Registry & 311 Noise Complaints separable 1D Gaussian KDEs
+    // 3. Severity-weighted dual-band Crime (street 160m + neighborhood 380m), Registry & 311 Noise KDEs
     const crimeBins = new Float32Array(cellCount)
     const crimeSeedMask = new Uint8Array(cellCount)
+    let positiveCrimeCount = 0
     for (let i = 0; i < crimeIncidents.length; i += 1) {
       const inc = crimeIncidents[i]
-      const p = project(inc)
       const weight =
         typeof inc.severityWeight === 'number' && Number.isFinite(inc.severityWeight)
           ? inc.severityWeight
           : crimeSeverityWeight(inc.category, inc.description)
+      if (weight <= 0) continue
+      const p = project(inc)
       const col = Math.floor(p.x / cellSizeMeters)
       const row = Math.floor(p.y / cellSizeMeters)
       if (col >= 0 && col < cols && row >= 0 && row < rows) {
         const idx = row * cols + col
         crimeBins[idx] += weight
         crimeSeedMask[idx] = 1
+        positiveCrimeCount += 1
       }
     }
 
-    const crimeDensity =
-      crimeIncidents.length > 0
+    const crimeLocalDensity =
+      positiveCrimeCount > 0
         ? convolveSeparableGaussian(
             crimeBins,
             cols,
             rows,
             cellSizeMeters,
             CRIME_KDE_SIGMA_METERS,
-            CRIME_RADIUS_METERS,
+            CRIME_LOCAL_RADIUS_METERS,
+          )
+        : new Float32Array(cellCount)
+
+    const crimeNbhdDensity =
+      positiveCrimeCount > 0
+        ? convolveSeparableGaussian(
+            crimeBins,
+            cols,
+            rows,
+            cellSizeMeters,
+            CRIME_NBHD_SIGMA_METERS,
+            CRIME_NBHD_RADIUS_METERS,
           )
         : new Float32Array(cellCount)
 
@@ -2272,9 +2292,21 @@ export class ScoringEngine {
     const hasLandInclusionEvidence = nonExcludedIncludedCount >= minHabitableInclusionCells
     this.hasHabitableLandInclusion = hasLandInclusionEvidence
 
-    // 9. Compute scale-invariant crime, registry & 311 noise-complaint baselines over covered city land cells
-    let crimeActiveCount = 0
-    let crimeSum = 0
+    // 9. Crime jurisdiction coverage mask (2-pass EDT <= 650m from actual reported safety incidents)
+    const crimeCoveredMaskByCell = new Uint8Array(cellCount)
+    if (positiveCrimeCount > 0) {
+      const crimeSeedDistSq = computeSquaredDistanceTransform(crimeSeedMask, cols, rows)
+      const covRadiusCells = CRIME_COVERAGE_RADIUS_METERS / cellSizeMeters
+      const covMaxSq = covRadiusCells * covRadiusCells
+      for (let i = 0; i < cellCount; i += 1) {
+        if (crimeSeedDistSq[i] <= covMaxSq) {
+          crimeCoveredMaskByCell[i] = 1
+        }
+      }
+    }
+    this.crimeCoveredMaskByCell = crimeCoveredMaskByCell
+
+    // 9b. Compute registry, 311 noise baselines and hazard/water presence flags
     let registryActiveCount = 0
     let registrySum = 0
     let complaintActiveCount = 0
@@ -2286,10 +2318,6 @@ export class ScoringEngine {
       if (industrialHazardMaskByCell[i]) hasIndustrialHazard = true
       if (waterMaskByCell[i]) hasWaterCells = true
       if (cityBoundaryMaskByCell[i] && !waterMaskByCell[i]) {
-        if (crimeDensity[i] > 1e-4) {
-          crimeActiveCount += 1
-          crimeSum += crimeDensity[i]
-        }
         if (registryDensity[i] > 1e-4) {
           registryActiveCount += 1
           registrySum += registryDensity[i]
@@ -2300,27 +2328,11 @@ export class ScoringEngine {
         }
       }
     }
-    const averageCrimeDensity = crimeActiveCount > 0 ? crimeSum / crimeActiveCount : 0
     const averageRegistryDensity = registryActiveCount > 0 ? registrySum / registryActiveCount : 0
     const averageNoiseComplaintDensity =
       complaintActiveCount > 0 ? complaintSum / complaintActiveCount : 0
-    const hasCrimeData = crimeIncidents.length > 0 && averageCrimeDensity > 0
     const hasRegistryData = registryRiskPoints.length > 0 && averageRegistryDensity > 0
     const hasNoiseComplaints = noiseComplaints.length > 0 && averageNoiseComplaintDensity > 0
-
-    // 9b. Crime jurisdiction coverage mask (2-pass EDT <= 750m from actual reported incidents)
-    const crimeCoveredMaskByCell = new Uint8Array(cellCount)
-    if (hasCrimeData) {
-      const crimeSeedDistSq = computeSquaredDistanceTransform(crimeSeedMask, cols, rows)
-      const covRadiusCells = CRIME_COVERAGE_RADIUS_METERS / cellSizeMeters
-      const covMaxSq = covRadiusCells * covRadiusCells
-      for (let i = 0; i < cellCount; i += 1) {
-        if (crimeSeedDistSq[i] <= covMaxSq) {
-          crimeCoveredMaskByCell[i] = 1
-        }
-      }
-    }
-    this.crimeCoveredMaskByCell = crimeCoveredMaskByCell
 
     // 9c. Industrial / rail-yard / airport proximity multiplier (2-pass EDT: 0..540m -> 0.64..1.0)
     const industrialMultiplierByCell = new Float32Array(cellCount)
@@ -2587,8 +2599,10 @@ export class ScoringEngine {
         )
       : null
 
-    // Compute p95 of localHubDensity over positive city land cells for polycentric Center
+    // Compute p50 (for ambient-activity crime exposure) and p95 (for polycentric Center) of localHubDensity
     const localHubScoreByCell = new Float32Array(cellCount)
+    const ambientExposureByCell = new Float32Array(cellCount)
+    ambientExposureByCell.fill(1)
     let hasLocalHubEvidence = false
     if (localHubDensity) {
       const positiveHubs: number[] = []
@@ -2599,17 +2613,63 @@ export class ScoringEngine {
       }
       if (positiveHubs.length > 5) {
         positiveHubs.sort((a, b) => a - b)
+        const hubP50 = Math.max(1e-4, positiveHubs[Math.floor((positiveHubs.length - 1) * 0.5)])
         const hubP95 = positiveHubs[Math.floor((positiveHubs.length - 1) * 0.95)]
         if (hubP95 > 1e-4) {
           hasLocalHubEvidence = true
           for (let i = 0; i < cellCount; i += 1) {
             localHubScoreByCell[i] = clamp(localHubDensity[i] / hubP95)
+            // Ambient pedestrian/resident density proxy (capped at 4.5x so extreme downtown hotspots still drop red)
+            const relHub = localHubDensity[i] / hubP50
+            ambientExposureByCell[i] = Math.min(4.5, Math.pow(1 + 0.65 * relHub, 0.75))
           }
         }
       }
     }
     this.localHubScoreByCell = localHubScoreByCell
     this.hasLocalHubEvidence = hasLocalHubEvidence
+
+    // 10d2. Exposure-normalized dual-band Crime baseline (per-activity-density so dense safe urban
+    // cores aren't penalized against low-density suburbs, while violent corridors still drop sharply)
+    const crimeLocalActive: number[] = []
+    const crimeNbhdActive: number[] = []
+    let crimeLocalSum = 0
+    let crimeNbhdSum = 0
+    if (positiveCrimeCount > 0) {
+      for (let i = 0; i < cellCount; i += 1) {
+        if (cityBoundaryMaskByCell[i] && !waterMaskByCell[i] && crimeCoveredMaskByCell[i]) {
+          const exposure = ambientExposureByCell[i]
+          const adjLocal = crimeLocalDensity[i] / exposure
+          const adjNbhd = crimeNbhdDensity[i] / exposure
+          if (adjLocal > 1e-4) {
+            crimeLocalActive.push(adjLocal)
+            crimeLocalSum += adjLocal
+          }
+          if (adjNbhd > 1e-4) {
+            crimeNbhdActive.push(adjNbhd)
+            crimeNbhdSum += adjNbhd
+          }
+        }
+      }
+    }
+
+    let crimeLocalBaseline = 0
+    let crimeNbhdBaseline = 0
+    if (crimeLocalActive.length > 0) {
+      crimeLocalActive.sort((a, b) => a - b)
+      const localP60 = crimeLocalActive[Math.floor((crimeLocalActive.length - 1) * 0.6)]
+      const localMean = crimeLocalSum / crimeLocalActive.length
+      crimeLocalBaseline = Math.max(localP60, localMean * 0.55)
+    }
+    if (crimeNbhdActive.length > 0) {
+      crimeNbhdActive.sort((a, b) => a - b)
+      const nbhdP60 = crimeNbhdActive[Math.floor((crimeNbhdActive.length - 1) * 0.6)]
+      const nbhdMean = crimeNbhdSum / crimeNbhdActive.length
+      crimeNbhdBaseline = Math.max(nbhdP60, nbhdMean * 0.55)
+    }
+    const averageCrimeDensity = crimeLocalBaseline
+    const hasCrimeData =
+      positiveCrimeCount > 0 && crimeLocalBaseline > 0 && crimeNbhdBaseline > 0
 
     // 10e. Assemble all 7 factor scores per cell in O(cellCount)
     const centerCrit =
@@ -2634,10 +2694,16 @@ export class ScoringEngine {
           ? clamp(0.5 * cbdScore + 0.5 * localHubScoreByCell[idx])
           : cbdScore
 
-        // Severity-weighted Crime & Registry (scale-invariant relative KDE)
-        factorScores.crime[idx] = hasCrimeData
-          ? densityToSafetyScore(crimeDensity[idx], averageCrimeDensity)
-          : 0.5
+        // Exposure-normalized dual-band street (160m, 55%) + neighborhood (380m, 45%) safety KDE
+        if (hasCrimeData) {
+          const exposure = ambientExposureByCell[idx]
+          const localRatio = crimeLocalDensity[idx] / exposure / crimeLocalBaseline
+          const nbhdRatio = crimeNbhdDensity[idx] / exposure / crimeNbhdBaseline
+          const combinedRatio = 0.55 * localRatio + 0.45 * nbhdRatio
+          factorScores.crime[idx] = clamp(Math.exp(-combinedRatio / 2.45))
+        } else {
+          factorScores.crime[idx] = 0.5
+        }
         factorScores.registry[idx] = hasRegistryData
           ? densityToSafetyScore(registryDensity[idx], averageRegistryDensity)
           : 0.5
@@ -2807,8 +2873,12 @@ export class ScoringEngine {
     for (let i = 0; i < cellCount; i += 1) {
       const hasCrimeAtCell =
         sf.hasCrimeData && (crimeCoveredMask ? crimeCoveredMask[i] === 1 : true)
-      let score = 0.5
-      if (totalWeight > 0) {
+      let capped: number
+      if (totalWeight <= 0) {
+        // When all criteria are unchecked or weighted 0, return flat neutral 0.5 on habitable cells
+        // instead of stretching leftover hazard/land residue across 0..100.
+        capped = sf.landScoreCapByCell[i] > 0 ? 0.5 : 0
+      } else {
         let weighted = 0
         let cellWeight = 0
         for (let k = 0; k < activeLen; k += 1) {
@@ -2819,17 +2889,16 @@ export class ScoringEngine {
           weighted += activeArrays[k][i] * w
           cellWeight += w
         }
-        score = cellWeight > 0 ? weighted / cellWeight : 0.5
+        const score = cellWeight > 0 ? weighted / cellWeight : 0.5
+        const indMult = industrialMultArr ? industrialMultArr[i] : 1
+        const hazardMult = computeHazardMultiplier(
+          noiseFactorArr[i],
+          crimeFactorArr[i],
+          hasCrimeAtCell,
+          indMult,
+        )
+        capped = Math.min(score * hazardMult, sf.landScoreCapByCell[i])
       }
-
-      const indMult = industrialMultArr ? industrialMultArr[i] : 1
-      const hazardMult = computeHazardMultiplier(
-        noiseFactorArr[i],
-        crimeFactorArr[i],
-        hasCrimeAtCell,
-        indMult,
-      )
-      const capped = Math.min(score * hazardMult, sf.landScoreCapByCell[i])
       rawScores[i] = capped
 
       const hasLandInc =
@@ -2876,7 +2945,11 @@ export class ScoringEngine {
 
     const range = normHigh - normLow
     const canNormalize =
-      hasMeaningfulEvidence && Number.isFinite(range) && range > 0.001 && habitableCellCount > 0
+      totalWeight > 0 &&
+      hasMeaningfulEvidence &&
+      Number.isFinite(range) &&
+      range > 0.001 &&
+      habitableCellCount > 0
     const useRelative = scaleMode === 'relative' && canNormalize
     let scoreTotal = 0
 
@@ -2890,16 +2963,16 @@ export class ScoringEngine {
       const isHabitable = eligibleMask[i] === 1
       const hasCrimeAtCell =
         sf.hasCrimeData && (crimeCoveredMask ? crimeCoveredMask[i] === 1 : true)
-      const normalized =
-        isHabitable && useRelative
-          ? clamp((rawScores[i] - normLow) / range)
-          : clamp(rawScores[i])
-
       const finalScore = isHabitable
-        ? normalized
-        : sf.hasResidentialEvidence
-          ? Math.min(rawScores[i], 0.42)
-          : rawScores[i]
+        ? useRelative
+          ? clamp(
+              MIN_HABITABLE_RELATIVE_SCORE +
+                clamp((rawScores[i] - normLow) / range) * (1 - MIN_HABITABLE_RELATIVE_SCORE),
+              MIN_HABITABLE_RELATIVE_SCORE,
+              1,
+            )
+          : Math.max(MIN_HABITABLE_ABSOLUTE_SCORE, clamp(rawScores[i]))
+        : 0
       scores[i] = finalScore
 
       if (isHabitable) {
@@ -2979,7 +3052,7 @@ export class ScoringEngine {
       evaluatedCellCount: habitableCellCount,
     }
 
-    const checkpointScores = this.scoreCheckpoints(checkpoints, field)
+    const checkpointScores = this.scoreCheckpoints(checkpoints, criteria, scaleMode)
 
     return {
       field,
@@ -3173,24 +3246,22 @@ export class ScoringEngine {
     return { poi: bestPoi, distance: bestDist }
   }
 
+  /**
+   * Evaluates city checkpoints using the exact same `analyzePoint` codepath as clicking
+   * them in the UI so Top Areas rows and Point Inspector always match 100% (0-pt delta).
+   */
   private scoreCheckpoints(
     checkpoints: CityCheckpoint[],
-    field: MixedSuitabilityField,
+    criteria: Criterion[],
+    scaleMode: ScoreScaleMode,
   ): CheckpointScore[] {
-    const bounds = fieldBounds(field)
     return checkpoints.map((checkpoint) => {
-      const p = latLngToMeters(checkpoint, bounds, field.metersPerDegreeLng)
-      const col = clamp(Math.floor(p.x / field.cellSizeMeters), 0, field.cols - 1)
-      const row = clamp(Math.floor(p.y / field.cellSizeMeters), 0, field.rows - 1)
-      const idx = row * field.cols + col
-      const excluded = Boolean(this.vectorExclusionAtProjected(p.x, p.y))
-      const scorable = !excluded && field.coverageMask[idx] > 0.01
-
+      const analysis = this.analyzePoint(checkpoint, criteria, 0.9, scaleMode)
       return {
         ...checkpoint,
-        score: scorable ? toScore100(field.scores[idx]) : 0,
-        riskScore: scorable ? toScore100(field.riskScores[idx]) : 100,
-        opportunityScore: scorable ? toScore100(field.opportunityScores[idx]) : 0,
+        score: analysis.score,
+        riskScore: analysis.riskScore,
+        opportunityScore: analysis.opportunityScore,
       }
     })
   }
@@ -3241,13 +3312,15 @@ export class ScoringEngine {
   }
 
   /**
-   * Expanding-ring search on the active SpatialFactorField (up to `maxRadiusMeters`)
-   * to find the nearest genuinely habitable residential point, verified against vector cutouts.
+   * Finds the nearest genuinely habitable, visibly shaded (`coverageMask >= 0.12`, `score > 0`)
+   * residential point in the active field. Runs an O(1) expanding-ring search up to 1,500m first,
+   * and falls back to a sub-millisecond full-field scan when clicking farther outside the city
+   * silhouette (e.g. Newton, Quincy, Harbor) so no click ever drops a dead `0 / Non-residential` pin.
    */
   private findNearestHabitablePoint(
     origX: number,
     origY: number,
-    maxRadiusMeters = MAX_SNAP_RADIUS_METERS,
+    fastRingRadiusMeters = MAX_SNAP_RADIUS_METERS,
   ): { point: LatLng; distanceMeters: number } | null {
     const sf = this.spatialField
     const bounds = this.bounds
@@ -3257,23 +3330,30 @@ export class ScoringEngine {
     const halfCell = cs * 0.5
     const fieldWidth = sf.cols * cs
     const fieldHeight = sf.rows * cs
+    const lastScores = this.lastScores
 
-    // Fast reject if point is farther than maxRadiusMeters outside the entire field bbox
-    const dxBox = origX < 0 ? -origX : origX > fieldWidth ? origX - fieldWidth : 0
-    const dyBox = origY < 0 ? -origY : origY > fieldHeight ? origY - fieldHeight : 0
-    if (dxBox * dxBox + dyBox * dyBox > maxRadiusMeters * maxRadiusMeters) {
-      return null
+    const isCellSnapEligible = (idx: number, requireVisibleCoverage: boolean): boolean => {
+      if (
+        sf.cityBoundaryMaskByCell[idx] !== 1 ||
+        sf.waterMaskByCell[idx] === 1 ||
+        sf.roadMaskByCell[idx] === 1 ||
+        sf.noGoMaskByCell[idx] === 1 ||
+        sf.overlayExclusionMaskByCell[idx] === 1 ||
+        sf.landScoreCapByCell[idx] <= 0
+      ) {
+        return false
+      }
+      if (sf.hasResidentialEvidence && sf.residentialCandidateMaskByCell[idx] !== 1) {
+        return false
+      }
+      if (requireVisibleCoverage && sf.coverageMask[idx] < MIN_SNAP_COVERAGE) {
+        return false
+      }
+      if (lastScores && lastScores[idx] <= 0) {
+        return false
+      }
+      return true
     }
-
-    const startCol = Math.floor(origX / cs)
-    const startRow = Math.floor(origY / cs)
-    const maxRing = Math.ceil(maxRadiusMeters / cs) + 1
-    const maxDistSq = maxRadiusMeters * maxRadiusMeters
-
-    let bestDistSq = maxDistSq + 1
-    let bestX = 0
-    let bestY = 0
-    let found = false
 
     const subOffsets: ReadonlyArray<readonly [number, number]> = [
       [0, 0],
@@ -3283,26 +3363,14 @@ export class ScoringEngine {
       [0.25 * cs, 0.25 * cs],
     ]
 
-    const inspectCell = (col: number, row: number) => {
-      if (col < 0 || col >= sf.cols || row < 0 || row >= sf.rows) return
-      const idx = row * sf.cols + col
-      if (
-        sf.cityBoundaryMaskByCell[idx] !== 1 ||
-        sf.waterMaskByCell[idx] === 1 ||
-        sf.roadMaskByCell[idx] === 1 ||
-        sf.noGoMaskByCell[idx] === 1 ||
-        sf.overlayExclusionMaskByCell[idx] === 1 ||
-        sf.landScoreCapByCell[idx] <= 0
-      ) {
-        return
-      }
-      if (sf.hasResidentialEvidence && sf.residentialCandidateMaskByCell[idx] !== 1) {
-        return
-      }
+    let bestDistSq = Number.POSITIVE_INFINITY
+    let bestX = 0
+    let bestY = 0
+    let found = false
 
+    const tryCellSubPoints = (col: number, row: number, maxDistSq: number) => {
       const cx = col * cs + halfCell
       const cy = row * cs + halfCell
-      // Quick lower-bound distance check for this cell
       const minDx = Math.max(0, Math.abs(cx - origX) - halfCell)
       const minDy = Math.max(0, Math.abs(cy - origY) - halfCell)
       if (minDx * minDx + minDy * minDy >= bestDistSq) return
@@ -3324,32 +3392,77 @@ export class ScoringEngine {
       }
     }
 
-    for (let ring = 0; ring <= maxRing; ring += 1) {
-      // Once the entire next ring is guaranteed farther than our best match, stop early
-      if (found) {
-        const ringMinDist = Math.max(0, (ring - 1) * cs)
-        if (ringMinDist * ringMinDist >= bestDistSq) {
-          break
+    // Pass 1: Fast expanding-ring search within 1,500m when click is near the field bbox
+    const dxBox = origX < 0 ? -origX : origX > fieldWidth ? origX - fieldWidth : 0
+    const dyBox = origY < 0 ? -origY : origY > fieldHeight ? origY - fieldHeight : 0
+    const fastMaxDistSq = fastRingRadiusMeters * fastRingRadiusMeters
+    if (dxBox * dxBox + dyBox * dyBox <= fastMaxDistSq) {
+      const startCol = Math.floor(origX / cs)
+      const startRow = Math.floor(origY / cs)
+      const maxRing = Math.ceil(fastRingRadiusMeters / cs) + 1
+      bestDistSq = fastMaxDistSq + 1
+
+      const inspectRingCell = (col: number, row: number) => {
+        if (col < 0 || col >= sf.cols || row < 0 || row >= sf.rows) return
+        if (!isCellSnapEligible(row * sf.cols + col, true)) return
+        tryCellSubPoints(col, row, fastMaxDistSq)
+      }
+
+      for (let ring = 0; ring <= maxRing; ring += 1) {
+        if (found) {
+          const ringMinDist = Math.max(0, (ring - 1) * cs)
+          if (ringMinDist * ringMinDist >= bestDistSq) {
+            break
+          }
+        }
+        if (ring === 0) {
+          inspectRingCell(startCol, startRow)
+          continue
+        }
+        const minC = startCol - ring
+        const maxC = startCol + ring
+        const minR = startRow - ring
+        const maxR = startRow + ring
+        for (let c = minC; c <= maxC; c += 1) {
+          inspectRingCell(c, minR)
+          inspectRingCell(c, maxR)
+        }
+        for (let r = minR + 1; r < maxR; r += 1) {
+          inspectRingCell(minC, r)
+          inspectRingCell(maxC, r)
         }
       }
+    }
 
-      if (ring === 0) {
-        inspectCell(startCol, startRow)
-        continue
+    // Pass 2: Unlimited full-field scan fallback (<1ms) for clicks >1.5km outside city bounds
+    if (!found) {
+      bestDistSq = Number.POSITIVE_INFINITY
+      const runFullScan = (requireVisibleCoverage: boolean) => {
+        for (let row = 0; row < sf.rows; row += 1) {
+          const cy = row * cs + halfCell
+          const dy = cy - origY
+          const dySq = dy * dy
+          if (dySq >= bestDistSq) continue
+          const rowOffset = row * sf.cols
+          for (let col = 0; col < sf.cols; col += 1) {
+            const idx = rowOffset + col
+            if (!isCellSnapEligible(idx, requireVisibleCoverage)) continue
+            const cx = col * cs + halfCell
+            const dx = cx - origX
+            const dSq = dx * dx + dySq
+            if (dSq >= bestDistSq) continue
+            if (this.isHabitableProjectedPoint(cx, cy)) {
+              bestDistSq = dSq
+              bestX = cx
+              bestY = cy
+              found = true
+            }
+          }
+        }
       }
-
-      const minC = startCol - ring
-      const maxC = startCol + ring
-      const minR = startRow - ring
-      const maxR = startRow + ring
-
-      for (let c = minC; c <= maxC; c += 1) {
-        inspectCell(c, minR)
-        inspectCell(c, maxR)
-      }
-      for (let r = minR + 1; r < maxR; r += 1) {
-        inspectCell(minC, r)
-        inspectCell(maxC, r)
+      runFullScan(true)
+      if (!found) {
+        runFullScan(false)
       }
     }
 
@@ -3386,7 +3499,7 @@ export class ScoringEngine {
     const row = clamp(rawRow, 0, sf.rows - 1)
     const cellIndex = row * sf.cols + col
 
-    // Check if the clicked point is non-residential / water / road / no-go / low-coverage edge
+    // Check if the clicked point is non-residential / water / road / no-go / outside bounds
     const origLandInfo = this.landCapAtProjected(orig.x, orig.y)
     const origVectorExcl = this.vectorExclusionAtProjected(orig.x, orig.y)
     const origInsideBoundary =
@@ -3419,16 +3532,17 @@ export class ScoringEngine {
       origHasOverlayExcl ||
       (this.hasHabitableLandInclusion && !origHasOverlayInc && !origHasRes)
 
+    const snapReason: PointSnapReason = origIsWater
+      ? 'water'
+      : origIsRoad
+        ? 'road'
+        : origIsNoGo
+          ? 'no-go'
+          : 'non-residential'
+
     if (origExcluded) {
       const snapped = this.findNearestHabitablePoint(orig.x, orig.y, MAX_SNAP_RADIUS_METERS)
       if (snapped) {
-        const reason: PointSnapReason = origIsWater
-          ? 'water'
-          : origIsRoad
-            ? 'road'
-            : origIsNoGo
-              ? 'no-go'
-              : 'non-residential'
         return this.analyzePointExact(
           snapped.point,
           criteria,
@@ -3437,13 +3551,31 @@ export class ScoringEngine {
           {
             originalPoint: point,
             distanceMeters: snapped.distanceMeters,
-            reason,
+            reason: snapReason,
           },
         )
       }
     }
 
-    return this.analyzePointExact(point, criteria, dataCoverage, scaleMode)
+    const result = this.analyzePointExact(point, criteria, dataCoverage, scaleMode)
+    // Safety net: never leave a click stranded on a dead 0 / Non-residential pin if any habitable cell exists
+    if (result.isExcluded || result.score <= 0) {
+      const snapped = this.findNearestHabitablePoint(orig.x, orig.y, MAX_SNAP_RADIUS_METERS)
+      if (snapped) {
+        return this.analyzePointExact(
+          snapped.point,
+          criteria,
+          dataCoverage,
+          scaleMode,
+          {
+            originalPoint: point,
+            distanceMeters: snapped.distanceMeters,
+            reason: snapReason,
+          },
+        )
+      }
+    }
+    return result
   }
 
   private analyzePointExact(
@@ -3602,17 +3734,8 @@ export class ScoringEngine {
       registry: registryScore,
     }
 
-    let rawPointScore = 0.5
+    let cappedPointScore = landCap > 0 ? 0.5 : 0
     const totalWeight = activeCriteria.reduce((acc, c) => acc + c.weight, 0)
-    if (totalWeight > 0) {
-      let weighted = 0
-      for (let i = 0; i < activeCriteria.length; i += 1) {
-        const c = activeCriteria[i]
-        weighted += factorValueMap[c.id] * c.weight
-      }
-      rawPointScore = weighted / totalWeight
-    }
-
     const industrialMult = this.industrialMultiplierByCell
       ? clamp(
           sampleFieldBilinear(
@@ -3627,20 +3750,39 @@ export class ScoringEngine {
           1,
         )
       : 1
-    const hazardMult = computeHazardMultiplier(
-      noiseScore,
-      crimeScore,
-      isCrimeCoveredAtPoint,
-      industrialMult,
-    )
-    const cappedPointScore = Math.min(rawPointScore * hazardMult, landCap)
+    if (totalWeight > 0) {
+      let weighted = 0
+      for (let i = 0; i < activeCriteria.length; i += 1) {
+        const c = activeCriteria[i]
+        weighted += factorValueMap[c.id] * c.weight
+      }
+      const rawPointScore = weighted / totalWeight
+      const hazardMult = computeHazardMultiplier(
+        noiseScore,
+        crimeScore,
+        isCrimeCoveredAtPoint,
+        industrialMult,
+      )
+      cappedPointScore = Math.min(rawPointScore * hazardMult, landCap)
+    }
     const scoreRange = this.lastMaxScore - this.lastMinScore
     let score = 0
     if (!isExcluded) {
-      if (scaleMode === 'relative' && this.lastHasMeaningfulEvidence && scoreRange > 0.001) {
-        score = clamp((cappedPointScore - this.lastMinScore) / scoreRange)
+      if (
+        totalWeight > 0 &&
+        scaleMode === 'relative' &&
+        this.lastHasMeaningfulEvidence &&
+        scoreRange > 0.001
+      ) {
+        score = clamp(
+          MIN_HABITABLE_RELATIVE_SCORE +
+            clamp((cappedPointScore - this.lastMinScore) / scoreRange) *
+              (1 - MIN_HABITABLE_RELATIVE_SCORE),
+          MIN_HABITABLE_RELATIVE_SCORE,
+          1,
+        )
       } else {
-        score = clamp(cappedPointScore)
+        score = Math.max(MIN_HABITABLE_ABSOLUTE_SCORE, clamp(cappedPointScore))
       }
     }
 

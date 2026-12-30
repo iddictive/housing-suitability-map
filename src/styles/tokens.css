@@ -21,10 +21,10 @@
   --rim-subtle: rgba(255, 255, 255, 0.08);
   --rim-active: rgba(255, 255, 255, 0.15);
 
-  /* Ink hierarchy */
+  /* Ink hierarchy (>= 4.5:1 WCAG AA even for 11px secondary/muted captions) */
   --ink-primary: #f1f2f4;
-  --ink-secondary: #989ca6;
-  --ink-muted: #666a73;
+  --ink-secondary: #a1a6b0;
+  --ink-muted: #848994;
   --ink-inverse: #0e0f12;
 
   /* Quiet tonal controls — map heatmap and score numerals own visual accent */
@@ -117,10 +117,10 @@
   --rim-subtle: rgba(15, 23, 42, 0.08);
   --rim-active: rgba(15, 23, 42, 0.14);
 
-  /* Ink hierarchy */
+  /* Ink hierarchy (>= 4.5:1 WCAG AA on warm frosted stone) */
   --ink-primary: #17181c;
-  --ink-secondary: #575b63;
-  --ink-muted: #80848e;
+  --ink-secondary: #4e525b;
+  --ink-muted: #636770;
   --ink-inverse: #faf9f6;
 
   /* Quiet tonal controls — zero pitch-black brick accents */

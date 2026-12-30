@@ -366,6 +366,8 @@ export type PointAnalysis = {
 export type SavedSite = PointAnalysis & {
   id: string
   name: string
+  /** Originating city snapshot so cross-city pins switch cleanly and persist across reloads. */
+  city?: CityConfig
 }
 
 export type CheckpointScore = CityCheckpoint & {
@@ -630,6 +632,8 @@ export type MapViewProps = {
   visiblePois: Poi[]
   selectedPoint: LatLng
   selectedAnalysis: PointAnalysis | null
+  selectedBandLabel?: string
+  layerMetricLabels?: Record<LayerMode, string>
   savedSites: SavedSite[]
   isRegionSelectMode: boolean
   isDataUpdating?: boolean
