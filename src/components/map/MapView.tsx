@@ -35,6 +35,7 @@ import type {
   ThemeMode,
 } from '../../domain/types'
 import { MapControls } from './MapControls'
+import { RegionScanOverlay } from './RegionScanOverlay'
 import { SuitabilityCanvasOverlay } from './SuitabilityCanvasOverlay'
 
 const OPENFREEMAP_ATTRIBUTION =
@@ -1504,6 +1505,7 @@ export function MapView({
   isMobile,
   flyToTarget,
   recenterSeq,
+  isDataUpdating = false,
   categoryLabels,
   controlsTooltips,
   legendLabels,
@@ -1615,6 +1617,14 @@ export function MapView({
           opacity={overlayOpacity}
           theme={theme}
           visible={showOverlay}
+        />
+
+        <RegionScanOverlay
+          active={isDataUpdating}
+          boundaryAreas={city.boundaryAreas}
+          bounds={selectedRegionBounds ?? city.bounds}
+          isCustomSelection={hasCustomRegion}
+          theme={theme}
         />
 
         {draftRegionBounds ? (

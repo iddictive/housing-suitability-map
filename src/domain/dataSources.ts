@@ -13,6 +13,7 @@ import {
   boundsContainBounds,
   boundsContainPoint,
   boundsIntersect,
+  centerForBounds,
   clamp,
   clipPolygonToBounds,
   clipPolylineToBounds,
@@ -54,9 +55,23 @@ const CATEGORY_DEFAULT_LABELS: Record<PoiCategory, string> = {
   transit: 'Station',
 }
 
-const GROCERY_SHOP_VALUES = new Set(['supermarket', 'grocery', 'greengrocer', 'convenience'])
-const ALCOHOL_SHOP_VALUES = new Set(['alcohol', 'wine', 'beverages'])
-const ALCOHOL_NAME_MARKERS = [
+const SUPERMARKET_VALUES = new Set(['supermarket'])
+const QUALITY_GROCERY_VALUES = new Set([
+  'grocery',
+  'greengrocer',
+  'organic',
+  'health_food',
+  'farm',
+  'deli',
+  'butcher',
+  'seafood',
+])
+const CONVENIENCE_VALUES = new Set(['convenience'])
+const WALKABILITY_AMENITY_VALUES = new Set(['cafe', 'pharmacy', 'library'])
+const WALKABILITY_SHOP_VALUES = new Set(['bakery', 'books'])
+
+const ALCOHOL_SHOP_VALUES = new Set(['alcohol', 'wine', 'beverages', 'tobacco', 'e-cigarette', 'cannabis'])
+const EXCLUDED_GROCERY_NAME_MARKERS = [
   'alcohol',
   'liquor',
   'wine',
@@ -66,6 +81,21 @@ const ALCOHOL_NAME_MARKERS = [
   'vodka',
   'whisky',
   'whiskey',
+  'smoke shop',
+  'smoke &',
+  'vape',
+  'tobacco',
+  'cigar',
+  'cannabis',
+  'dispensary',
+  'dollar tree',
+  'dollar general',
+  'family dollar',
+  '99 cents',
+  'cvs',
+  'walgreens',
+  'rite aid',
+  'newsstand',
   'красное&белое',
   'красное & белое',
   'красное и белое',
@@ -82,6 +112,8 @@ const ALCOHOL_NAME_MARKERS = [
   'пивной',
   'пивная',
   'разливное',
+  'табак',
+  'вейп',
 ]
 
 const HARD_WATER_VALUES = new Set([
@@ -147,6 +179,23 @@ const NON_RESIDENTIAL_BUILDING_TYPES = new Set([
   'warehouse',
 ])
 
+/** Geographic coverage boxes for keyless public open-data crime & noise APIs. */
+const MASSACHUSETTS_BOUNDS: MapBounds = {
+  south: 41.23,
+  west: -73.51,
+  north: 42.89,
+  east: -69.92,
+}
+const NYC_BOUNDS: MapBounds = { south: 40.49, west: -74.26, north: 40.92, east: -73.7 }
+const SF_BOUNDS: MapBounds = { south: 37.7, west: -122.52, north: 37.84, east: -122.35 }
+const CHICAGO_BOUNDS: MapBounds = { south: 41.64, west: -87.94, north: 42.03, east: -87.52 }
+const LA_BOUNDS: MapBounds = { south: 33.7, west: -118.67, north: 34.34, east: -118.15 }
+const SEATTLE_BOUNDS: MapBounds = { south: 47.49, west: -122.44, north: 47.74, east: -122.23 }
+const DC_BOUNDS: MapBounds = { south: 38.79, west: -77.12, north: 39.0, east: -76.9 }
+const UK_POLICE_BOUNDS: MapBounds = { south: 49.9, west: -6.4, north: 55.8, east: 1.8 }
+
+const OPEN_DATA_TIMEOUT_MS = 12_000
+
 let memoizedBostonSeedPromise: Promise<SeedBundleV2 | null> | null = null
 
 const getBaseUrl = (): string => {
@@ -162,19 +211,64 @@ export const parkStrengthFromArea = (areaSqm = 0): number => {
   return clamp((edgeEquivalent - 40) / 320, 0.05, 1)
 }
 
-/** Geographic bounding box of Massachusetts (used to gate MassDOT queries strictly by bounds). */
-const MASSACHUSETTS_BOUNDS: MapBounds = {
-  south: 41.23,
-  west: -73.51,
-  north: 42.89,
-  east: -69.92,
+/**
+ * Classifies crime offense severity so violent/high-hazard street crimes outweigh
+ * retail shoplifting or administrative police reports.
+ */
+export const crimeSeverityWeight = (category = '', description = ''): number => {
+  const text = `${category} ${description}`.toLowerCase()
+
+  if (
+    /(homicide|murder|manslaughter|shooting|firearm|weapon|gun|robbery|aggravated assault|felony assault|assault|rape|sex|kidnap|arson|drug|narcotic|controlled substance|prostitution|violent|strangul|stabbing|battery)/.test(
+      text,
+    )
+  ) {
+    return 3.0
+  }
+
+  if (
+    /(burglary|breaking|auto theft|motor vehicle theft|stolen|vandal|malicious|trespass|harass|threat|disorderly|grand larceny|larceny from|felony|anti-social|criminal-damage|public-order)/.test(
+      text,
+    )
+  ) {
+    return 1.5
+  }
+
+  if (
+    /(shoplift|retail|fraud|forgery|embezzle|counterfeit|towed|motor vehicle accident|traffic|missing|lost property|found property|investigate|sick assist|medical|warrant|license|verbal|non-criminal|admin|parking|bicycle|other-theft|other-crime)/.test(
+      text,
+    )
+  ) {
+    return 0.25
+  }
+
+  if (/part one|felony/.test(text)) {
+    return 2.0
+  }
+  if (/part three/.test(text)) {
+    return 0.35
+  }
+
+  return 0.75
 }
 
 export const canServeFromBostonSeed = (bounds: MapBounds): boolean =>
   boundsContainBounds(BOSTON_BOUNDS, bounds, 0.0025)
 
 export const supportsBostonCrimeData = (_city: CityConfig, bounds: MapBounds): boolean =>
-  boundsIntersect(bounds, BOSTON_BOUNDS)
+  boundsIntersect(bounds, BOSTON_BOUNDS) ||
+  boundsIntersect(bounds, NYC_BOUNDS) ||
+  boundsIntersect(bounds, SF_BOUNDS) ||
+  boundsIntersect(bounds, CHICAGO_BOUNDS) ||
+  boundsIntersect(bounds, LA_BOUNDS) ||
+  boundsIntersect(bounds, SEATTLE_BOUNDS) ||
+  boundsIntersect(bounds, DC_BOUNDS) ||
+  boundsIntersect(bounds, UK_POLICE_BOUNDS)
+
+export const supportsCrimeData = supportsBostonCrimeData
+
+export const supportsNoiseComplaintsData = (bounds: MapBounds): boolean =>
+  boundsIntersect(bounds, NYC_BOUNDS)
 
 export const supportsMassDotTrafficData = (
   city: CityConfig,
@@ -309,10 +403,6 @@ const polygonAreasFromOverpassElement = (element: OverpassElement) => {
   }))
 }
 
-/**
- * Clips and Douglas-Peucker simplifies a LandPenaltyArea to the expanded target bounds,
- * eliminating multi-megabyte unclipped coastline polygons (e.g. 100k-vertex ocean rings).
- */
 export const normalizeLandPenaltyArea = (
   area: LandPenaltyArea,
   bounds: MapBounds,
@@ -379,7 +469,7 @@ export const normalizeNoiseSegment = (
   bounds: MapBounds,
   toleranceMeters = 12,
 ): NoiseSegment[] => {
-  const padMeters = segment.kind === 'airport' ? 4300 : segment.kind === 'rail' ? 500 : 400
+  const padMeters = segment.kind === 'airport' ? 4300 : segment.kind === 'rail' ? 500 : 480
   const clipBounds = expandBoundsMeters(bounds, padMeters)
   const clippedSegments = clipPolylineToBounds(segment.points, clipBounds)
   const results: NoiseSegment[] = []
@@ -423,9 +513,9 @@ export const sliceMainSnapshotToBounds = (
   snapshot: MainDataSnapshot,
   bounds: MapBounds,
 ): MainDataSnapshot => {
-  const poiBounds = expandBoundsMeters(bounds, 1600)
-  const crimeBounds = expandBoundsMeters(bounds, 400)
-  const areaBounds = expandBoundsMeters(bounds, 350)
+  const poiBounds = expandBoundsMeters(bounds, 1800)
+  const crimeBounds = expandBoundsMeters(bounds, 750)
+  const areaBounds = expandBoundsMeters(bounds, 450)
 
   const pois: Poi[] = []
   for (let i = 0; i < snapshot.pois.length; i += 1) {
@@ -448,6 +538,10 @@ export const sliceMainSnapshotToBounds = (
 
   const registryRiskPoints = snapshot.registryRiskPoints.filter((rp) =>
     boundsContainPoint(crimeBounds, rp),
+  )
+
+  const noiseComplaints = (snapshot.noiseComplaints ?? []).filter((pt) =>
+    boundsContainPoint(crimeBounds, pt),
   )
 
   const noiseSegments: NoiseSegment[] = []
@@ -483,6 +577,7 @@ export const sliceMainSnapshotToBounds = (
     crimeIncidents,
     registryRiskPoints,
     noiseSegments,
+    noiseComplaints,
     landPenaltyAreas,
     trafficSegments,
     dataMode: snapshot.dataMode,
@@ -509,35 +604,61 @@ export const sliceBuildingSnapshotToBounds = (
   }
 }
 
-const isGroceryShop = (tags: Record<string, string> = {}) => {
+const classifyPoiFromTags = (
+  tags: Record<string, string> = {},
+): { category: PoiCategory; subKind?: string } | null => {
+  const amenity = tags.amenity ?? ''
   const shop = tags.shop ?? ''
+  const leisure = tags.leisure ?? ''
   const name = [tags.name, tags.brand, tags.operator].filter(Boolean).join(' ').toLowerCase()
 
-  if (
-    ALCOHOL_SHOP_VALUES.has(shop) ||
-    ALCOHOL_NAME_MARKERS.some((marker) => name.includes(marker))
-  ) {
-    return false
+  if (leisure === 'park' || leisure === 'garden' || leisure === 'nature_reserve') {
+    return { category: 'parks', subKind: leisure }
   }
 
-  return GROCERY_SHOP_VALUES.has(shop)
-}
-
-const categoryFromTags = (tags: Record<string, string> = {}): PoiCategory | null => {
-  if (tags.leisure === 'park') return 'parks'
-  if (isGroceryShop(tags)) return 'groceries'
   if (
-    ['bar', 'pub', 'nightclub', 'music_venue'].includes(tags.amenity ?? '') ||
-    tags.leisure === 'nightclub'
+    ['bar', 'pub', 'nightclub', 'music_venue'].includes(amenity) ||
+    leisure === 'nightclub'
   ) {
-    return 'noise'
+    return {
+      category: 'noise',
+      subKind: amenity === 'nightclub' || leisure === 'nightclub' || amenity === 'music_venue' ? 'nightclub' : 'bar',
+    }
   }
+
   if (
     ['station', 'stop_position'].includes(tags.public_transport ?? '') ||
     ['station', 'subway_entrance', 'tram_stop'].includes(tags.railway ?? '')
   ) {
-    return 'transit'
+    return { category: 'transit', subKind: tags.railway || tags.public_transport || 'transit' }
   }
+
+  // Everyday walkability POIs (distinguished via subKind from food stores)
+  if (WALKABILITY_AMENITY_VALUES.has(amenity)) {
+    return { category: 'groceries', subKind: amenity }
+  }
+  if (WALKABILITY_SHOP_VALUES.has(shop)) {
+    return { category: 'groceries', subKind: shop }
+  }
+
+  // Food & grocery stores (strictly excluding alcohol/smoke/vape/dollar/pharmacy chains)
+  if (
+    ALCOHOL_SHOP_VALUES.has(shop) ||
+    EXCLUDED_GROCERY_NAME_MARKERS.some((marker) => name.includes(marker))
+  ) {
+    return null
+  }
+
+  if (SUPERMARKET_VALUES.has(shop)) {
+    return { category: 'groceries', subKind: 'supermarket' }
+  }
+  if (QUALITY_GROCERY_VALUES.has(shop)) {
+    return { category: 'groceries', subKind: 'grocery' }
+  }
+  if (CONVENIENCE_VALUES.has(shop)) {
+    return { category: 'groceries', subKind: 'convenience' }
+  }
+
   return null
 }
 
@@ -552,13 +673,14 @@ const centroidForLatLngs = (points: LatLng[]): LatLng | null => {
 }
 
 const elementToPoi = (element: OverpassElement, bounds: MapBounds): Poi | null => {
-  const category = categoryFromTags(element.tags)
-  if (!category) {
+  const classified = classifyPoiFromTags(element.tags)
+  if (!classified) {
     return null
   }
+  const { category, subKind } = classified
 
   const polygonRings =
-    category === 'parks' || category === 'groceries'
+    category === 'parks' || (category === 'groceries' && (subKind === 'supermarket' || subKind === 'grocery'))
       ? polygonAreasFromOverpassElement(element).map((area) => area.points)
       : []
 
@@ -588,7 +710,7 @@ const elementToPoi = (element: OverpassElement, bounds: MapBounds): Poi | null =
   if (category === 'parks' && polygonRings[0] && polygonRings[0].length >= 3) {
     const clipped = clipPolygonToBounds(polygonRings[0], expandBoundsMeters(bounds, 300))
     if (clipped.length >= 3) {
-      simplifiedParkRing = simplifyPolygonRingMeters(clipped, 10, bounds)
+      simplifiedParkRing = simplifyPolygonRingMeters(clipped, 14, bounds)
     }
   }
 
@@ -596,6 +718,7 @@ const elementToPoi = (element: OverpassElement, bounds: MapBounds): Poi | null =
     id: `${element.type}-${element.id}`,
     category,
     shopKind: element.tags?.shop,
+    subKind,
     lat,
     lng,
     name: element.tags?.name ?? CATEGORY_DEFAULT_LABELS[category],
@@ -605,42 +728,70 @@ const elementToPoi = (element: OverpassElement, bounds: MapBounds): Poi | null =
   }
 }
 
-const elementToNoiseSegment = (element: OverpassElement): NoiseSegment | null => {
-  const highway = element.tags?.highway
-  const kind: NoiseSourceKind | null = element.tags?.aeroway
-    ? 'airport'
-    : element.tags?.railway
-      ? 'rail'
-      : highway && ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'].includes(highway)
-        ? 'road'
-        : null
+const isCoveredOrUnderground = (tags: Record<string, string> = {}) => {
+  const layer = tags.layer !== undefined ? Number(tags.layer) : 0
+  return (
+    tags.location === 'underground' ||
+    tags.covered === 'yes' ||
+    (tags.tunnel !== undefined && tags.tunnel !== 'no') ||
+    (Number.isFinite(layer) && layer < 0)
+  )
+}
 
-  if (!kind || !element.geometry || element.geometry.length < 2) {
+const isElevatedWay = (tags: Record<string, string> = {}) => {
+  const layer = tags.layer !== undefined ? Number(tags.layer) : 0
+  return (
+    (tags.bridge !== undefined && tags.bridge !== 'no') ||
+    tags.embankment === 'yes' ||
+    (Number.isFinite(layer) && layer > 0)
+  )
+}
+
+const elementToNoiseSegment = (element: OverpassElement): NoiseSegment | null => {
+  const tags = element.tags ?? {}
+  if (!element.geometry || element.geometry.length < 2) {
+    return null
+  }
+
+  // Underground tunnels (highway tunnels like the Big Dig, deep subways) do not radiate surface noise
+  if (isCoveredOrUnderground(tags)) {
+    return null
+  }
+
+  const highway = tags.highway
+  const railway = tags.railway
+
+  // Subways are predominantly underground even when OSM omits tunnel=yes; count only elevated sections
+  if (railway === 'subway' && !isElevatedWay(tags)) {
+    return null
+  }
+
+  const kind: NoiseSourceKind | null =
+    tags.aeroway === 'runway'
+      ? 'airport'
+      : railway && ['rail', 'light_rail', 'subway'].includes(railway)
+        ? 'rail'
+        : highway && ['motorway', 'trunk', 'primary', 'secondary'].includes(highway)
+          ? 'road'
+          : null
+
+  if (!kind) {
     return null
   }
 
   return {
     id: `${element.type}-${element.id}`,
-    name:
-      element.tags?.name ??
-      element.tags?.aeroway ??
-      element.tags?.railway ??
-      element.tags?.highway ??
-      kind,
+    name: tags.name ?? tags.aeroway ?? railway ?? highway ?? kind,
     kind,
-    roadClass: highway,
+    roadClass: kind === 'rail' ? railway : highway,
     points: element.geometry.map(overpassPointToLatLng),
   }
 }
 
-const isCoveredOrUnderground = (tags: Record<string, string>) =>
-  tags.location === 'underground' ||
-  tags.covered === 'yes' ||
-  (tags.tunnel !== undefined && tags.tunnel !== 'no')
-
 const landPenaltyTemplateFromTags = (
   tags: Record<string, string>,
 ): Pick<LandPenaltyArea, 'kind' | 'maxScore'> | null => {
+  const underground = isCoveredOrUnderground(tags)
   const isWater =
     tags.natural === 'water' ||
     tags.natural === 'bay' ||
@@ -648,18 +799,32 @@ const landPenaltyTemplateFromTags = (
     tags.place === 'sea' ||
     tags.place === 'ocean' ||
     (tags.water !== undefined && HARD_WATER_VALUES.has(tags.water)) ||
-    (SURFACE_WATERWAYS.has(tags.waterway ?? '') && !isCoveredOrUnderground(tags)) ||
+    (SURFACE_WATERWAYS.has(tags.waterway ?? '') && !underground) ||
     tags.landuse === 'reservoir' ||
     tags.landuse === 'basin'
 
   if (isWater) return { kind: 'water', maxScore: 0 }
   if (tags.aeroway) return { kind: 'airport', maxScore: 0 }
-  if (tags.railway === 'yard' || tags.railway === 'station' || tags.landuse === 'railway') {
+  if (
+    !underground &&
+    (tags.railway === 'yard' ||
+      (tags.railway === 'station' && tags.station !== 'subway') ||
+      tags.landuse === 'railway')
+  ) {
     return { kind: 'rail-yard', maxScore: 0 }
   }
-  if (tags.landuse === 'industrial') return { kind: 'industrial', maxScore: 0 }
-  if (tags.amenity === 'parking') return { kind: 'parking', maxScore: 0 }
-  if (tags.highway) return { kind: 'road', maxScore: 0 }
+  if (
+    tags.landuse === 'industrial' ||
+    tags.power === 'plant' ||
+    tags.man_made === 'wastewater_plant'
+  ) {
+    return { kind: 'industrial', maxScore: 0 }
+  }
+  if (tags.amenity === 'parking') return { kind: 'parking', maxScore: 0.72 }
+  // Restrict hard roadway cutouts strictly to surface expressways (motorway|trunk)
+  if (!underground && (tags.highway === 'motorway' || tags.highway === 'trunk')) {
+    return { kind: 'road', maxScore: 0 }
+  }
   if (tags.landuse === 'commercial' || tags.landuse === 'retail') {
     return { kind: 'commercial', maxScore: 0.76 }
   }
@@ -818,16 +983,16 @@ const buildOverpassPoiQuery = (bounds: MapBounds): string => {
   const bbox = `${bounds.south},${bounds.west},${bounds.north},${bounds.east}`
   return `[out:json][timeout:45];
 (
-  node["leisure"="park"](${bbox});
-  way["leisure"="park"](${bbox});
-  relation["leisure"="park"](${bbox});
-  node["shop"~"^(supermarket|grocery|greengrocer|convenience)$"](${bbox});
-  way["shop"~"^(supermarket|grocery|greengrocer|convenience)$"](${bbox});
-  relation["shop"~"^(supermarket|grocery|greengrocer|convenience)$"](${bbox});
+  node["leisure"~"^(park|garden|nature_reserve)$"](${bbox});
+  way["leisure"~"^(park|garden|nature_reserve)$"](${bbox});
+  relation["leisure"~"^(park|nature_reserve)$"](${bbox});
+  node["shop"~"^(supermarket|grocery|greengrocer|convenience|organic|health_food|deli|bakery|books)$"](${bbox});
+  way["shop"~"^(supermarket|grocery|greengrocer|convenience|organic)$"](${bbox});
+  relation["shop"="supermarket"](${bbox});
+  node["amenity"~"^(cafe|pharmacy|library)$"](${bbox});
   node["amenity"~"^(bar|pub|nightclub|music_venue)$"](${bbox});
   way["amenity"~"^(bar|pub|nightclub|music_venue)$"](${bbox});
   node["leisure"="nightclub"](${bbox});
-  way["leisure"="nightclub"](${bbox});
   node["public_transport"~"^(station|stop_position)$"](${bbox});
   node["railway"~"^(station|subway_entrance|tram_stop)$"](${bbox});
   way["railway"="station"](${bbox});
@@ -839,7 +1004,7 @@ const buildTransportMaskQuery = (bounds: MapBounds): string => {
   const bbox = `${bounds.south},${bounds.west},${bounds.north},${bounds.east}`
   return `[out:json][timeout:45];
 (
-  way["highway"~"^(motorway|trunk|primary|secondary|tertiary)$"](${bbox});
+  way["highway"~"^(motorway|trunk|primary|secondary)$"](${bbox});
   way["railway"~"^(rail|light_rail|subway)$"](${bbox});
   way["aeroway"~"^(runway|taxiway|apron|aerodrome)$"](${bbox});
   relation["aeroway"~"^(runway|taxiway|apron|aerodrome)$"](${bbox});
@@ -873,6 +1038,10 @@ const buildLandMaskQuery = (bounds: MapBounds): string => {
 (
   way["landuse"~"^(railway|industrial|commercial|retail|cemetery)$"](${bbox});
   relation["landuse"~"^(railway|industrial|commercial|retail|cemetery)$"](${bbox});
+  way["power"="plant"](${bbox});
+  relation["power"="plant"](${bbox});
+  way["man_made"="wastewater_plant"](${bbox});
+  relation["man_made"="wastewater_plant"](${bbox});
   way["landuse"~"^(residential|allotments|education|institutional|recreation_ground|village_green)$"](${bbox});
   relation["landuse"~"^(residential|allotments|education|institutional|recreation_ground|village_green)$"](${bbox});
   way["landuse"~"^(grass|forest|meadow|greenfield)$"](${bbox});
@@ -902,16 +1071,21 @@ out center tags;`
 }
 
 export const inferredAadtFromRoadClass = (roadClass?: string): number => {
-  if (roadClass === 'motorway') return 82_000
-  if (roadClass === 'trunk') return 58_000
-  if (roadClass === 'primary') return 36_000
-  if (roadClass === 'secondary') return 18_000
-  return 9_000
+  if (roadClass === 'motorway') return 85_000
+  if (roadClass === 'trunk') return 55_000
+  if (roadClass === 'primary') return 26_000
+  if (roadClass === 'secondary') return 11_000
+  return 0
 }
 
 export const trafficSegmentsFromOsmRoads = (segments: NoiseSegment[]): TrafficSegment[] =>
   segments
-    .filter((segment) => segment.kind === 'road' && segment.points.length >= 2)
+    .filter(
+      (segment) =>
+        segment.kind === 'road' &&
+        segment.points.length >= 2 &&
+        inferredAadtFromRoadClass(segment.roadClass) >= 11_000,
+    )
     .map((segment) => ({
       id: `osm-${segment.id}`,
       aadt: inferredAadtFromRoadClass(segment.roadClass),
@@ -934,7 +1108,10 @@ export const fetchPois = async (
   for (const element of payload.elements ?? []) {
     const poi = elementToPoi(element, bounds)
     if (!poi) continue
-    const key = `${poi.category}-${poi.lat.toFixed(5)}-${poi.lng.toFixed(5)}`
+    const key =
+      poi.category === 'transit'
+        ? `${poi.category}-${(Math.round(poi.lat * 2500) / 2500).toFixed(4)}-${(Math.round(poi.lng * 2500) / 2500).toFixed(4)}`
+        : `${poi.category}-${poi.subKind ?? ''}-${poi.lat.toFixed(5)}-${poi.lng.toFixed(5)}`
     if (seen.has(key)) continue
     seen.add(key)
     result.push(poi)
@@ -1002,10 +1179,6 @@ const buildingPriority = (building: BuildingFootprint) => {
   return 3
 }
 
-/**
- * Compacts building footprints into a bit-packed ResidentialSeedGrid so IndexedDB
- * snapshots stay small and cold starts don't re-stamp 120k buildings.
- */
 export const buildResidentialSeedGrid = (
   buildings: BuildingFootprint[],
   bounds: MapBounds,
@@ -1085,6 +1258,31 @@ export const fetchBuildingFootprints = async (
   }
 }
 
+const fetchJsonWithTimeout = async <T>(
+  url: string,
+  signal: AbortSignal,
+  timeoutMs = OPEN_DATA_TIMEOUT_MS,
+): Promise<T> => {
+  const controller = new AbortController()
+  const onAbort = () => controller.abort()
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs)
+  if (signal.aborted) {
+    controller.abort()
+  } else {
+    signal.addEventListener('abort', onAbort, { once: true })
+  }
+  try {
+    const response = await fetch(url, { signal: controller.signal })
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`)
+    }
+    return (await response.json()) as T
+  } finally {
+    globalThis.clearTimeout(timer)
+    signal.removeEventListener('abort', onAbort)
+  }
+}
+
 const buildBostonCrimeSql = (bounds: MapBounds, cutoffIsoDate: string | null): string => {
   const dateClause = cutoffIsoDate ? `AND "OCCURRED_ON_DATE" >= '${cutoffIsoDate}'` : ''
   return `SELECT "_id", "INCIDENT_NUMBER", "OFFENSE_DESCRIPTION", "UCR_PART", "Lat", "Long"
@@ -1100,84 +1298,363 @@ ORDER BY "OCCURRED_ON_DATE" DESC
 LIMIT 25000`
 }
 
-const runBostonCrimeQuery = async (
-  sql: string,
-  signal: AbortSignal,
-): Promise<CrimeRecord[]> => {
-  const url = new URL('https://data.boston.gov/api/3/action/datastore_search_sql')
-  url.searchParams.set('sql', sql)
-
-  const response = await fetch(url.toString(), { signal })
-  if (!response.ok) {
-    throw new Error(`Boston crime ${response.status}`)
-  }
-
-  const payload = (await response.json()) as {
-    success?: boolean
-    result?: { records?: CrimeRecord[] }
-  }
-
-  if (!payload.success) {
-    throw new Error('Boston crime dataset unavailable')
-  }
-
-  return payload.result?.records ?? []
-}
-
-/**
- * Fetches rolling 12-month Boston PD crime incidents directly via CORS GET with
- * SQL bounding-box filtering (auto-falls back to most recent records if clock drifts).
- */
-export const fetchCrimeIncidents = async (
+const fetchBostonPdCrime = async (
   signal: AbortSignal,
   bounds: MapBounds,
-  force = false,
 ): Promise<CrimeIncident[]> => {
   const rollingCutoff = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000)
     .toISOString()
     .slice(0, 10)
 
-  const records = await cachedRequest<CrimeRecord[]>(
-    `crime:${boundsCachePart(bounds)}`,
-    async () => {
-      const recent = await runBostonCrimeQuery(buildBostonCrimeSql(bounds, rollingCutoff), signal)
-      if (recent.length > 0) {
-        return recent
+  const run = async (sql: string): Promise<CrimeRecord[]> => {
+    const url = new URL('https://data.boston.gov/api/3/action/datastore_search_sql')
+    url.searchParams.set('sql', sql)
+    const payload = await fetchJsonWithTimeout<{
+      success?: boolean
+      result?: { records?: CrimeRecord[] }
+    }>(url.toString(), signal)
+    if (!payload.success) throw new Error('Boston crime dataset unavailable')
+    return payload.result?.records ?? []
+  }
+
+  let records = await run(buildBostonCrimeSql(bounds, rollingCutoff))
+  if (records.length === 0) {
+    records = await run(buildBostonCrimeSql(bounds, null))
+  }
+
+  const out: CrimeIncident[] = []
+  for (const record of records) {
+    const lat = Number(record.Lat)
+    const lng = Number(record.Long)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !boundsContainPoint(bounds, { lat, lng })) {
+      continue
+    }
+    const category = record.UCR_PART ?? 'Incident'
+    const description = record.OFFENSE_DESCRIPTION ?? ''
+    out.push({
+      id: record.INCIDENT_NUMBER ?? String(record._id),
+      lat,
+      lng,
+      category,
+      description,
+      severityWeight: crimeSeverityWeight(category, description),
+    })
+  }
+  return out
+}
+
+const fetchSocrataCrime = async (
+  endpoint: string,
+  select: string,
+  where: string,
+  order: string | null,
+  limit: number,
+  signal: AbortSignal,
+  bounds: MapBounds,
+  parseRow: (row: Record<string, unknown>, index: number) => CrimeIncident | null,
+): Promise<CrimeIncident[]> => {
+  const url = new URL(endpoint)
+  url.searchParams.set('$select', select)
+  url.searchParams.set('$where', where)
+  if (order) url.searchParams.set('$order', order)
+  url.searchParams.set('$limit', String(limit))
+
+  const rows = await fetchJsonWithTimeout<Array<Record<string, unknown>>>(url.toString(), signal)
+  const out: CrimeIncident[] = []
+  for (let i = 0; i < rows.length; i += 1) {
+    const incident = parseRow(rows[i], i)
+    if (incident && boundsContainPoint(bounds, incident)) {
+      out.push(incident)
+    }
+  }
+  return out
+}
+
+const fetchNycCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<CrimeIncident[]> =>
+  fetchSocrataCrime(
+    'https://data.cityofnewyork.us/resource/5uac-w243.json',
+    'cmplnt_num,ofns_desc,law_cat_cd,latitude,longitude',
+    `latitude between ${bounds.south.toFixed(5)} and ${bounds.north.toFixed(5)} AND longitude between ${bounds.west.toFixed(5)} and ${bounds.east.toFixed(5)}`,
+    'cmplnt_fr_dt DESC',
+    6000,
+    signal,
+    bounds,
+    (row, idx) => {
+      const lat = Number(row.latitude)
+      const lng = Number(row.longitude)
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+      const category = String(row.law_cat_cd ?? 'Incident')
+      const description = String(row.ofns_desc ?? '')
+      return {
+        id: String(row.cmplnt_num ?? `nyc-${idx}`),
+        lat,
+        lng,
+        category,
+        description,
+        severityWeight: crimeSeverityWeight(category, description),
       }
-      // Fallback if system clock is ahead of dataset's latest date
-      return runBostonCrimeQuery(buildBostonCrimeSql(bounds, null), signal)
+    },
+  )
+
+const fetchSfCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<CrimeIncident[]> => {
+  const cutoff = new Date(Date.now() - 240 * 24 * 60 * 60 * 1000).toISOString().slice(0, 19)
+  return fetchSocrataCrime(
+    'https://data.sfgov.org/resource/wg3w-h783.json',
+    'incident_id,incident_category,incident_subcategory,latitude,longitude',
+    `incident_datetime >= '${cutoff}' AND latitude between ${bounds.south.toFixed(5)} and ${bounds.north.toFixed(5)} AND longitude between ${bounds.west.toFixed(5)} and ${bounds.east.toFixed(5)}`,
+    'incident_datetime DESC',
+    6000,
+    signal,
+    bounds,
+    (row, idx) => {
+      const lat = Number(row.latitude)
+      const lng = Number(row.longitude)
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+      const category = String(row.incident_category ?? 'Incident')
+      const description = String(row.incident_subcategory ?? '')
+      return {
+        id: String(row.incident_id ?? `sf-${idx}`),
+        lat,
+        lng,
+        category,
+        description,
+        severityWeight: crimeSeverityWeight(category, description),
+      }
+    },
+  )
+}
+
+const fetchChicagoCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<CrimeIncident[]> => {
+  const minYear = Math.max(2024, new Date().getFullYear() - 1)
+  return fetchSocrataCrime(
+    'https://data.cityofchicago.org/resource/ijzp-q8t2.json',
+    'id,primary_type,description,latitude,longitude',
+    `year >= ${minYear} AND latitude between ${bounds.south.toFixed(5)} and ${bounds.north.toFixed(5)} AND longitude between ${bounds.west.toFixed(5)} and ${bounds.east.toFixed(5)}`,
+    'date DESC',
+    5500,
+    signal,
+    bounds,
+    (row, idx) => {
+      const lat = Number(row.latitude)
+      const lng = Number(row.longitude)
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+      const category = String(row.primary_type ?? 'Incident')
+      const description = String(row.description ?? '')
+      return {
+        id: String(row.id ?? `chi-${idx}`),
+        lat,
+        lng,
+        category,
+        description,
+        severityWeight: crimeSeverityWeight(category, description),
+      }
+    },
+  )
+}
+
+const fetchLaCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<CrimeIncident[]> =>
+  fetchSocrataCrime(
+    'https://data.lacity.org/resource/2nrs-mtv8.json',
+    'dr_no,crm_cd_desc,lat,lon',
+    `lat between ${bounds.south.toFixed(5)} and ${bounds.north.toFixed(5)} AND lon between ${bounds.west.toFixed(5)} and ${bounds.east.toFixed(5)}`,
+    'date_occ DESC',
+    5000,
+    signal,
+    bounds,
+    (row, idx) => {
+      const lat = Number(row.lat)
+      const lng = Number(row.lon)
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+      const description = String(row.crm_cd_desc ?? '')
+      return {
+        id: String(row.dr_no ?? `la-${idx}`),
+        lat,
+        lng,
+        category: 'LAPD',
+        description,
+        severityWeight: crimeSeverityWeight('LAPD', description),
+      }
+    },
+  )
+
+const fetchSeattleCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<CrimeIncident[]> =>
+  fetchSocrataCrime(
+    'https://data.seattle.gov/resource/tazs-3rd5.json',
+    'report_number,offense,offense_sub_category,latitude,longitude',
+    `latitude between ${bounds.south.toFixed(5)} and ${bounds.north.toFixed(5)} AND longitude between ${bounds.west.toFixed(5)} and ${bounds.east.toFixed(5)}`,
+    'offense_date DESC',
+    4500,
+    signal,
+    bounds,
+    (row, idx) => {
+      const lat = Number(row.latitude)
+      const lng = Number(row.longitude)
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+      const category = String(row.offense ?? 'Incident')
+      const description = String(row.offense_sub_category ?? '')
+      return {
+        id: String(row.report_number ?? `sea-${idx}`),
+        lat,
+        lng,
+        category,
+        description,
+        severityWeight: crimeSeverityWeight(category, description),
+      }
+    },
+  )
+
+const fetchDcCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<CrimeIncident[]> => {
+  const url = new URL(
+    'https://maps2.dcgis.dc.gov/dcgis/rest/services/FEEDS/MPD/MapServer/8/query',
+  )
+  url.searchParams.set('f', 'json')
+  url.searchParams.set('where', '1=1')
+  url.searchParams.set('geometry', `${bounds.west},${bounds.south},${bounds.east},${bounds.north}`)
+  url.searchParams.set('geometryType', 'esriGeometryEnvelope')
+  url.searchParams.set('inSR', '4326')
+  url.searchParams.set('spatialRel', 'esriSpatialRelIntersects')
+  url.searchParams.set('outFields', 'CCN,OFFENSE,LATITUDE,LONGITUDE')
+  url.searchParams.set('returnGeometry', 'false')
+  url.searchParams.set('resultRecordCount', '4000')
+
+  const payload = await fetchJsonWithTimeout<{
+    features?: Array<{ attributes?: Record<string, unknown> }>
+  }>(url.toString(), signal)
+  const out: CrimeIncident[] = []
+  for (const [idx, feature] of (payload.features ?? []).entries()) {
+    const attr = feature.attributes ?? {}
+    const lat = Number(attr.LATITUDE)
+    const lng = Number(attr.LONGITUDE)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !boundsContainPoint(bounds, { lat, lng })) {
+      continue
+    }
+    const offense = String(attr.OFFENSE ?? 'Incident')
+    out.push({
+      id: String(attr.CCN ?? `dc-${idx}`),
+      lat,
+      lng,
+      category: offense,
+      description: offense,
+      severityWeight: crimeSeverityWeight(offense, offense),
+    })
+  }
+  return out
+}
+
+const fetchUkPoliceCrime = async (signal: AbortSignal, bounds: MapBounds): Promise<CrimeIncident[]> => {
+  const center = centerForBounds(bounds)
+  const url = `https://data.police.uk/api/crimes-street/all-crime?lat=${center.lat.toFixed(5)}&lng=${center.lng.toFixed(5)}`
+  const rows = await fetchJsonWithTimeout<
+    Array<{
+      id?: number
+      category?: string
+      location?: { latitude?: string; longitude?: string }
+    }>
+  >(url, signal)
+  const out: CrimeIncident[] = []
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]
+    const lat = Number(row.location?.latitude)
+    const lng = Number(row.location?.longitude)
+    if (!Number.isFinite(lat) || !Number.isFinite(lng) || !boundsContainPoint(bounds, { lat, lng })) {
+      continue
+    }
+    const category = row.category ?? 'crime'
+    out.push({
+      id: String(row.id ?? `uk-${i}`),
+      lat,
+      lng,
+      category,
+      description: category,
+      severityWeight: crimeSeverityWeight(category, category),
+    })
+  }
+  return out
+}
+
+/**
+ * Bbox-routed multi-city keyless public crime fetcher:
+ * Boston PD, NYC NYPD, SF SFPD, Chicago CPD, LA LAPD, Seattle SPD, DC MPD, and UK Police.
+ */
+export const fetchCrimeIncidents = async (
+  signal: AbortSignal,
+  bounds: MapBounds,
+  force = false,
+): Promise<CrimeIncident[]> =>
+  cachedRequest<CrimeIncident[]>(
+    `crime-v2:${boundsCachePart(bounds)}`,
+    async () => {
+      if (boundsIntersect(bounds, BOSTON_BOUNDS)) {
+        return fetchBostonPdCrime(signal, bounds)
+      }
+      if (boundsIntersect(bounds, NYC_BOUNDS)) {
+        return fetchNycCrime(signal, bounds)
+      }
+      if (boundsIntersect(bounds, SF_BOUNDS)) {
+        return fetchSfCrime(signal, bounds)
+      }
+      if (boundsIntersect(bounds, CHICAGO_BOUNDS)) {
+        return fetchChicagoCrime(signal, bounds)
+      }
+      if (boundsIntersect(bounds, LA_BOUNDS)) {
+        return fetchLaCrime(signal, bounds)
+      }
+      if (boundsIntersect(bounds, SEATTLE_BOUNDS)) {
+        return fetchSeattleCrime(signal, bounds)
+      }
+      if (boundsIntersect(bounds, DC_BOUNDS)) {
+        return fetchDcCrime(signal, bounds)
+      }
+      if (boundsIntersect(bounds, UK_POLICE_BOUNDS)) {
+        return fetchUkPoliceCrime(signal, bounds)
+      }
+      return []
     },
     { force },
   )
 
-  return records
-    .map((record): CrimeIncident | null => {
-      const lat = Number(record.Lat)
-      const lng = Number(record.Long)
+/**
+ * Fetches NYC 311 residential noise complaints (keyless Socrata CORS `*`) when bounds intersect NYC.
+ */
+export const fetchNoiseComplaints = async (
+  signal: AbortSignal,
+  bounds: MapBounds,
+  force = false,
+): Promise<LatLng[]> => {
+  if (!supportsNoiseComplaintsData(bounds)) {
+    return []
+  }
 
-      if (
-        !Number.isFinite(lat) ||
-        !Number.isFinite(lng) ||
-        !boundsContainPoint(bounds, { lat, lng })
-      ) {
-        return null
-      }
+  return cachedRequest<LatLng[]>(
+    `noise-311:${boundsCachePart(bounds)}`,
+    async () => {
+      const url = new URL('https://data.cityofnewyork.us/resource/erm2-nwe9.json')
+      url.searchParams.set('$select', 'latitude,longitude')
+      url.searchParams.set(
+        '$where',
+        `complaint_type like 'Noise%' AND latitude between ${bounds.south.toFixed(5)} and ${bounds.north.toFixed(5)} AND longitude between ${bounds.west.toFixed(5)} and ${bounds.east.toFixed(5)}`,
+      )
+      url.searchParams.set('$order', 'created_date DESC')
+      url.searchParams.set('$limit', '3500')
 
-      return {
-        id: record.INCIDENT_NUMBER ?? String(record._id),
-        lat,
-        lng,
-        category: record.UCR_PART ?? 'Incident',
-        description: record.OFFENSE_DESCRIPTION ?? 'Incident',
+      const rows = await fetchJsonWithTimeout<Array<{ latitude?: string; longitude?: string }>>(
+        url.toString(),
+        signal,
+      )
+      const points: LatLng[] = []
+      for (const row of rows) {
+        const lat = Number(row.latitude)
+        const lng = Number(row.longitude)
+        if (Number.isFinite(lat) && Number.isFinite(lng) && boundsContainPoint(bounds, { lat, lng })) {
+          points.push({ lat, lng })
+        }
       }
-    })
-    .filter((incident): incident is CrimeIncident => Boolean(incident))
+      return points
+    },
+    { force },
+  )
 }
 
-/**
- * Fetches MassDOT AADT traffic segments directly via CORS GET (no hanging HEAD probe)
- * and simplifies polylines on ingest.
- */
 export const fetchTrafficSegments = async (
   signal: AbortSignal,
   bounds: MapBounds,

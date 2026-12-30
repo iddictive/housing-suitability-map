@@ -234,6 +234,7 @@ export default function App() {
 
   // Worker scoring output state
   const [field, setField] = useState<MixedSuitabilityField | null>(null)
+  const [fieldCityId, setFieldCityId] = useState<string | null>(null)
   const [checkpointScores, setCheckpointScores] = useState<CheckpointScore[]>([])
   const [selectedAnalysis, setSelectedAnalysis] = useState<PointAnalysis | null>(null)
   const [settledBuildKey, setSettledBuildKey] = useState<string | null>(null)
@@ -510,13 +511,15 @@ export default function App() {
     zoneData.buildingFootprints.length > 0 ||
     zoneData.residentialSeedGrid !== null
 
-  const spatialBuildKey = `${activeCity.id}|${activeCity.boundaryAreas?.length ?? 0}|${cellSizeMeters}|${zoneData.dataOrigin}|${zoneData.fetchedAt ?? ''}|${zoneData.pois.length}|${zoneData.crimeIncidents.length}|${zoneData.registryRiskPoints.length}|${zoneData.landPenaltyAreas.length}|${zoneData.noiseSegments.length}|${zoneData.trafficSegments.length}|${zoneData.buildingFootprints.length}|${zoneData.residentialSeedGrid ? 1 : 0}|${zoneData.buildingDataMode}`
+  const spatialBuildKey = `${activeCity.id}|${activeCity.boundaryAreas?.length ?? 0}|${cellSizeMeters}|${zoneData.dataOrigin}|${zoneData.fetchedAt ?? ''}|${zoneData.pois.length}|${zoneData.crimeIncidents.length}|${zoneData.registryRiskPoints.length}|${zoneData.landPenaltyAreas.length}|${zoneData.noiseSegments.length}|${zoneData.noiseComplaints?.length ?? 0}|${zoneData.trafficSegments.length}|${zoneData.buildingFootprints.length}|${zoneData.residentialSeedGrid ? 1 : 0}|${zoneData.buildingDataMode}`
 
   const isComputingField = hasSpatialSignals && settledBuildKey !== spatialBuildKey
 
   // 1. Rebuild spatial factor field off-thread ONLY when spatial data, city, or grid size changes
   useEffect(() => {
     if (!hasSpatialSignals && zoneData.isLoading) {
+      // Invalidate any stale in-flight build from a previous region while fresh live data loads
+      buildSeqRef.current += 1
       return
     }
 
@@ -532,6 +535,7 @@ export default function App() {
         crimeIncidents: zoneData.crimeIncidents,
         registryRiskPoints: zoneData.registryRiskPoints,
         noiseSegments: zoneData.noiseSegments,
+        noiseComplaints: zoneData.noiseComplaints,
         landPenaltyAreas: zoneData.landPenaltyAreas,
         trafficSegments: zoneData.trafficSegments,
         buildingFootprints: zoneData.buildingFootprints,
@@ -544,6 +548,7 @@ export default function App() {
         if (buildSeqRef.current !== seq) return
         hasBuiltFieldRef.current = true
         setField(result.field)
+        setFieldCityId(activeCity.id)
         setCheckpointScores(result.checkpointScores)
         setSettledBuildKey(spatialBuildKey)
         analyzeSelectedPointNow(
@@ -571,6 +576,7 @@ export default function App() {
     zoneData.crimeIncidents,
     zoneData.isLoading,
     zoneData.landPenaltyAreas,
+    zoneData.noiseComplaints,
     zoneData.noiseSegments,
     zoneData.registryRiskPoints,
     zoneData.residentialSeedGrid,
@@ -796,6 +802,7 @@ export default function App() {
     setSelectedRegionBounds(bounds)
     setDraftRegionBounds(null)
     setIsRegionSelectMode(false)
+    setSelectedAnalysis(null)
     setSelectedPoint({
       lat: (bounds.south + bounds.north) / 2,
       lng: (bounds.west + bounds.east) / 2,
@@ -994,6 +1001,13 @@ export default function App() {
       ? copy.status.updatingLive
       : copy.status.calculating
 
+  // Hide stale previous-city heatmap/analysis while a brand-new uncached region loads,
+  // while keeping existing heatmap visible underneath the scan sweep on explicit refresh.
+  const isLoadingFreshRegion =
+    zoneData.isLoading && (!hasSpatialSignals || fieldCityId !== activeCity.id)
+  const displayField = isLoadingFreshRegion ? null : field
+  const displayAnalysis = isLoadingFreshRegion ? null : selectedAnalysis
+
   const hasCustomRegion = selectedRegionBounds !== null
 
   const settingsProps = {
@@ -1038,7 +1052,7 @@ export default function App() {
   const inspectorProps = {
     areaTitle,
     selectedPoint,
-    analysis: selectedAnalysis,
+    analysis: displayAnalysis,
     isPinned: Boolean(matchingPin),
     savedSites,
     registryDataMode: zoneData.registryDataMode,
@@ -1087,16 +1101,17 @@ export default function App() {
       <main className="map-stage" aria-label={copy.appTitle}>
         <MapView
           city={activeCity}
-          field={field}
+          field={displayField}
           layerMode={layerMode}
           overlayOpacity={overlayOpacity}
           showOverlay={showOverlay}
           showPois={showPois}
           visiblePois={zoneData.pois}
           selectedPoint={selectedPoint}
-          selectedAnalysis={selectedAnalysis}
+          selectedAnalysis={displayAnalysis}
           savedSites={savedSites}
           isRegionSelectMode={isRegionSelectMode}
+          isDataUpdating={isWorking}
           draftRegionBounds={draftRegionBounds}
           selectedRegionBounds={selectedRegionBounds}
           theme={theme}
@@ -1180,7 +1195,7 @@ export default function App() {
           isHiddenForSearch={isSearchFocused}
           areaTitle={areaTitle}
           selectedPoint={selectedPoint}
-          analysis={selectedAnalysis}
+          analysis={displayAnalysis}
           isPinned={Boolean(matchingPin)}
           language={language}
           onChangeDetent={setSheetDetent}

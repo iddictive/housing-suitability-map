@@ -75,6 +75,7 @@ export type Poi = LatLng & {
   name: string
   category: PoiCategory
   shopKind?: string
+  subKind?: string
   areaSqm?: number
   parkStrength?: number
   points?: LatLng[]
@@ -84,6 +85,7 @@ export type CrimeIncident = LatLng & {
   id: string
   description: string
   category: string
+  severityWeight?: number
 }
 
 export type RegistryRiskLevel = 'unknown' | 'low' | 'moderate' | 'high'
@@ -180,6 +182,7 @@ export type MainDataSnapshot = {
   crimeIncidents: CrimeIncident[]
   registryRiskPoints: RegistryRiskPoint[]
   noiseSegments: NoiseSegment[]
+  noiseComplaints?: LatLng[]
   landPenaltyAreas: LandPenaltyArea[]
   trafficSegments: TrafficSegment[]
   dataMode: DataMode
@@ -218,6 +221,7 @@ export type ZoneDataState = {
   crimeIncidents: CrimeIncident[]
   registryRiskPoints: RegistryRiskPoint[]
   noiseSegments: NoiseSegment[]
+  noiseComplaints?: LatLng[]
   landPenaltyAreas: LandPenaltyArea[]
   trafficSegments: TrafficSegment[]
   buildingFootprints: BuildingFootprint[]
@@ -476,6 +480,7 @@ export type ProjectedPoi = {
   x: number
   y: number
   shopKind?: string
+  subKind?: string
   areaSqm: number
   parkStrength: number
 }
@@ -488,6 +493,7 @@ export type BuildFieldPayload = {
   crimeIncidents: CrimeIncident[]
   registryRiskPoints: RegistryRiskPoint[]
   noiseSegments: NoiseSegment[]
+  noiseComplaints?: LatLng[]
   landPenaltyAreas: LandPenaltyArea[]
   trafficSegments: TrafficSegment[]
   buildingFootprints: BuildingFootprint[]
@@ -626,6 +632,7 @@ export type MapViewProps = {
   selectedAnalysis: PointAnalysis | null
   savedSites: SavedSite[]
   isRegionSelectMode: boolean
+  isDataUpdating?: boolean
   draftRegionBounds: MapBounds | null
   selectedRegionBounds: MapBounds | null
   theme: ThemeMode

@@ -3,11 +3,7 @@ import {
   AIRPORT_SOFT_NOISE_METERS,
   CRIME_RADIUS_METERS,
   INITIAL_CRITERIA,
-  MAJOR_ROAD_HARD_NOISE_METERS,
-  MAJOR_ROAD_SOFT_NOISE_METERS,
   METERS_PER_DEGREE_LAT,
-  RAIL_HARD_NOISE_METERS,
-  RAIL_SOFT_NOISE_METERS,
   REGISTRY_RISK_RADIUS_METERS,
   RESIDENTIAL_BUILDING_EVIDENCE_METERS,
   SCORE_BANDS,
@@ -38,7 +34,7 @@ import {
   toBboxIndexedPolygon,
   type ProjectedPoint,
 } from './geo'
-import { parkStrengthFromArea } from './dataSources'
+import { crimeSeverityWeight, parkStrengthFromArea } from './dataSources'
 import { REGISTRY_KDE_SIGMA_METERS } from './registryRisk'
 import type {
   BboxIndexedLine,
@@ -73,6 +69,25 @@ import type {
 
 export const CRIME_KDE_SIGMA_METERS = CRIME_RADIUS_METERS * 0.45
 
+const CRIME_COVERAGE_RADIUS_METERS = 750
+const INDUSTRIAL_HAZARD_RADIUS_METERS = 540
+const INDUSTRIAL_HAZARD_MIN_AREA_SQM = 20_000
+const NOISE_COMPLAINT_SIGMA_METERS = 110
+const NOISE_COMPLAINT_RADIUS_METERS = 240
+const NIGHTLIFE_SIGMA_METERS = 110
+const NIGHTLIFE_RADIUS_METERS = 260
+const LOCAL_HUB_SIGMA_METERS = 450
+const LOCAL_HUB_RADIUS_METERS = 1000
+const FOOD_QUALITY_SIGMA_METERS = 520
+const FOOD_QUALITY_RADIUS_METERS = 1400
+const CONVENIENCE_SIGMA_METERS = 340
+const CONVENIENCE_RADIUS_METERS = 900
+const WALKABILITY_SIGMA_METERS = 400
+const WALKABILITY_RADIUS_METERS = 1000
+const WATERFRONT_BONUS_MAX = 0.24
+const WATERFRONT_BONUS_NEAR_METERS = 70
+const WATERFRONT_BONUS_FAR_METERS = 380
+
 type ProjectedBbox = {
   minX: number
   maxX: number
@@ -102,6 +117,12 @@ type IndexedExclusionLine = {
   bbox: ProjectedBbox
 }
 
+type IndexedParkPolygon = {
+  poi: Poi
+  points: ProjectedPoint[]
+  bbox: ProjectedBbox
+}
+
 type IndexedNoiseSubSegment = {
   ax: number
   ay: number
@@ -110,6 +131,7 @@ type IndexedNoiseSubSegment = {
   kind: NoiseSourceKind
   hard: number
   soft: number
+  floorScore: number
 }
 
 type IndexedTrafficSubSegment = {
@@ -125,6 +147,43 @@ type IndexedTrafficSubSegment = {
 
 type IndexedPoiItem = ProjectedPoi & {
   poi: Poi
+}
+
+const projectedPolygonAreaSqm = (points: ProjectedPoint[]): number => {
+  const n = points.length
+  if (n < 3) return 0
+  let area = 0
+  for (let i = 0; i < n; i += 1) {
+    const a = points[i]
+    const b = points[(i + 1) % n]
+    area += a.x * b.y - b.x * a.y
+  }
+  return Math.abs(area) * 0.5
+}
+
+const sampleFieldBilinear = (
+  grid: Float32Array,
+  cols: number,
+  rows: number,
+  cellSizeMeters: number,
+  x: number,
+  y: number,
+): number => {
+  const fx = clamp(x / cellSizeMeters - 0.5, 0, cols - 1)
+  const fy = clamp(y / cellSizeMeters - 0.5, 0, rows - 1)
+  const c0 = Math.floor(fx)
+  const r0 = Math.floor(fy)
+  const c1 = Math.min(cols - 1, c0 + 1)
+  const r1 = Math.min(rows - 1, r0 + 1)
+  const tx = fx - c0
+  const ty = fy - r0
+  const v00 = grid[r0 * cols + c0]
+  const v10 = grid[r0 * cols + c1]
+  const v01 = grid[r1 * cols + c0]
+  const v11 = grid[r1 * cols + c1]
+  const top = v00 + (v10 - v00) * tx
+  const bot = v01 + (v11 - v01) * tx
+  return top + (bot - top) * ty
 }
 
 const projectedBbox = (points: ProjectedPoint[], pad = 0): ProjectedBbox => {
@@ -759,69 +818,128 @@ const scoreByDistance = (distanceKm: number, criterion: Criterion): number => {
   return criterion.mode === 'nearIsGood' ? 1 - normalized : normalized
 }
 
-const grocerySupplyWeight = (grocery: Pick<ProjectedPoi, 'areaSqm' | 'shopKind'>): number => {
-  if (grocery.shopKind === 'supermarket') {
-    if (grocery.areaSqm >= 2500) return 5
-    if (grocery.areaSqm >= 1200) return 4
-    return 3
+type GroceryTier = 'supermarket' | 'grocery' | 'convenience' | 'walkability'
+
+const classifyGroceryTier = (
+  item: Pick<ProjectedPoi, 'subKind' | 'shopKind'>,
+): GroceryTier => {
+  const sk = item.subKind
+  if (sk === 'supermarket') return 'supermarket'
+  if (sk === 'grocery') return 'grocery'
+  if (sk === 'convenience') return 'convenience'
+  if (
+    sk === 'cafe' ||
+    sk === 'bakery' ||
+    sk === 'pharmacy' ||
+    sk === 'library' ||
+    sk === 'books'
+  ) {
+    return 'walkability'
   }
-  if (grocery.shopKind === 'grocery') {
-    return grocery.areaSqm >= 450 ? 1.5 : 1
-  }
-  return 0.85
+  const shop = item.shopKind
+  if (shop === 'supermarket') return 'supermarket'
+  if (shop === 'convenience') return 'convenience'
+  if (shop === 'bakery' || shop === 'books') return 'walkability'
+  return 'grocery'
 }
 
-const NIGHTLIFE_HARD_METERS = 30
-const NIGHTLIFE_SOFT_METERS = 340
-const NIGHTLIFE_FLOOR_SCORE = 0.36
-
-const nightlifeNoiseScore = (distanceMeters: number): number => {
-  if (!Number.isFinite(distanceMeters) || distanceMeters >= NIGHTLIFE_SOFT_METERS) {
-    return 1
+const qualityFoodWeight = (item: Pick<ProjectedPoi, 'areaSqm' | 'shopKind' | 'subKind'>): number => {
+  const tier = classifyGroceryTier(item)
+  if (tier === 'supermarket') {
+    if (item.areaSqm >= 2200) return 5.0
+    if (item.areaSqm >= 1000) return 4.4
+    return 3.8
   }
-  if (distanceMeters <= NIGHTLIFE_HARD_METERS) {
-    return NIGHTLIFE_FLOOR_SCORE
+  if (tier === 'grocery') {
+    return item.areaSqm >= 450 ? 2.4 : 2.0
   }
-  const recovery =
-    (distanceMeters - NIGHTLIFE_HARD_METERS) / (NIGHTLIFE_SOFT_METERS - NIGHTLIFE_HARD_METERS)
-  return clamp(NIGHTLIFE_FLOOR_SCORE + Math.pow(recovery, 0.72) * (1 - NIGHTLIFE_FLOOR_SCORE))
+  return 0
 }
 
-const densityToSafetyScore = (localDensity: number, activeMeanDensity: number): number => {
+const walkabilityWeight = (subKind?: string): number => {
+  if (subKind === 'library' || subKind === 'books') return 1.15
+  if (subKind === 'bakery') return 0.95
+  return 0.75
+}
+
+const nightlifeVenueWeight = (subKind?: string): number =>
+  subKind === 'nightclub' || subKind === 'music_venue' ? 2.6 : 0.65
+
+const nightlifeDensityToScore = (density: number): number => {
+  if (density <= 0) return 1
+  return clamp(0.44 + 0.56 * Math.exp(-density / 5.5))
+}
+
+const transitDistanceToScore = (distanceMeters: number): number => {
+  if (!Number.isFinite(distanceMeters)) return 0.5
+  return clamp(1 / (1 + Math.pow(distanceMeters / 650, 1.9)))
+}
+
+const densityToSafetyScore = (
+  localDensity: number,
+  activeMeanDensity: number,
+  divisor = 2.5,
+): number => {
   if (localDensity <= 0 || activeMeanDensity <= 0) {
     return 1
   }
-  return clamp(Math.exp(-localDensity / (activeMeanDensity * 2.5)))
+  return clamp(Math.exp(-localDensity / (activeMeanDensity * divisor)))
 }
 
-const noiseSegmentRadius = (kind: NoiseSourceKind) => {
+const noiseSegmentParams = (
+  kind: NoiseSourceKind,
+  roadClass?: string,
+): { hard: number; soft: number; floorScore: number } | null => {
   if (kind === 'airport') {
-    return { hard: AIRPORT_HARD_NOISE_METERS, soft: AIRPORT_SOFT_NOISE_METERS }
+    return {
+      hard: AIRPORT_HARD_NOISE_METERS,
+      soft: AIRPORT_SOFT_NOISE_METERS,
+      floorScore: 0.06,
+    }
   }
   if (kind === 'rail') {
-    return { hard: RAIL_HARD_NOISE_METERS, soft: RAIL_SOFT_NOISE_METERS }
+    if (roadClass === 'light_rail' || roadClass === 'tram') {
+      return { hard: 16, soft: 85, floorScore: 0.68 }
+    }
+    return { hard: 40, soft: 240, floorScore: 0.3 }
   }
-  return { hard: MAJOR_ROAD_HARD_NOISE_METERS, soft: MAJOR_ROAD_SOFT_NOISE_METERS }
+  if (roadClass === 'motorway') {
+    return { hard: 50, soft: 520, floorScore: 0.08 }
+  }
+  if (roadClass === 'trunk') {
+    return { hard: 35, soft: 260, floorScore: 0.18 }
+  }
+  if (roadClass === 'primary' || !roadClass) {
+    return { hard: 22, soft: 160, floorScore: 0.38 }
+  }
+  if (roadClass === 'secondary') {
+    return { hard: 14, soft: 85, floorScore: 0.68 }
+  }
+  // Ignore residential/tertiary roads so quiet urban streets never get false noise penalties
+  return null
 }
 
-const transportNoiseScore = (distanceMeters: number, kind: NoiseSourceKind): number => {
-  if (!Number.isFinite(distanceMeters)) return 1
-  const radius = noiseSegmentRadius(kind)
-  const floorScore = kind === 'airport' ? 0.06 : kind === 'rail' ? 0.28 : 0.38
-  if (distanceMeters <= radius.hard) return floorScore
-  if (distanceMeters >= radius.soft) return 1
-  const recovery = (distanceMeters - radius.hard) / (radius.soft - radius.hard)
-  return clamp(floorScore + Math.pow(recovery, 0.68) * (1 - floorScore))
+const transportNoiseScoreWithParams = (
+  distanceMeters: number,
+  hard: number,
+  soft: number,
+  floorScore: number,
+): number => {
+  if (!Number.isFinite(distanceMeters) || distanceMeters >= soft) return 1
+  if (distanceMeters <= hard) return floorScore
+  const recovery = (distanceMeters - hard) / (soft - hard)
+  return clamp(floorScore + Math.pow(recovery, 0.85) * (1 - floorScore))
 }
-
-const trafficPressure = (aadt: number): number =>
-  clamp(Math.log1p(aadt) / Math.log1p(TRAFFIC_MAX_AADT))
 
 const trafficNoiseParams = (aadt: number) => {
-  const pressure = trafficPressure(aadt)
-  const hard = 20 + pressure * 35
-  const soft = 90 + pressure * 300
-  const floorScore = clamp(0.72 - pressure * 0.42, 0.3, 0.72)
+  if (aadt < 10_000) {
+    return { hard: 12, soft: 70, floorScore: 0.8 }
+  }
+  const t = clamp((aadt - 10_000) / Math.max(1, TRAFFIC_MAX_AADT - 10_000))
+  const mega = aadt > TRAFFIC_MAX_AADT ? clamp((aadt - TRAFFIC_MAX_AADT) / 115_000) : 0
+  const hard = 18 + t * 30 + mega * 14
+  const soft = 95 + t * 355 + mega * 120
+  const floorScore = clamp(0.68 - Math.pow(t, 0.72) * 0.56 - mega * 0.04, 0.08, 0.68)
   return { hard, soft, floorScore }
 }
 
@@ -834,7 +952,28 @@ const trafficNoiseScoreWithParams = (
   if (distanceMeters <= hard) return floorScore
   if (distanceMeters >= soft) return 1
   const recovery = (distanceMeters - hard) / (soft - hard)
-  return clamp(floorScore + Math.pow(recovery, 0.72) * (1 - floorScore))
+  return clamp(floorScore + Math.pow(recovery, 0.82) * (1 - floorScore))
+}
+
+/**
+ * Non-compensatory hazard penalty multiplier shared between mixField and analyzePoint:
+ * high transit/center access cannot wash out severe violent crime, highway roar, or heavy industry.
+ */
+const computeHazardMultiplier = (
+  noiseScore: number,
+  crimeScore: number,
+  hasCrimeAtCell: boolean,
+  industrialMult: number,
+): number => {
+  const crimeMult =
+    hasCrimeAtCell && crimeScore < 0.4
+      ? 0.46 + 0.54 * smoothstep(0.05, 0.4, crimeScore)
+      : 1
+  const noiseMult =
+    noiseScore < 0.42
+      ? 0.54 + 0.46 * smoothstep(0.08, 0.42, noiseScore)
+      : 1
+  return Math.max(0.24, crimeMult * noiseMult * industrialMult)
 }
 
 /**
@@ -846,6 +985,7 @@ const computeCompositeRisk = (
   crimeScore: number,
   registryScore: number,
   landCap: number,
+  industrialMult: number,
   isUnscorable: boolean,
   hasCrimeData: boolean,
   hasRegistryData: boolean,
@@ -872,7 +1012,8 @@ const computeCompositeRisk = (
 
   const avgRisk = sum / risks.length
   const landPenalty = landCap < 1 ? (1 - landCap) * 0.35 : 0
-  return clamp(avgRisk * 0.55 + maxRisk * 0.45 + landPenalty)
+  const industrialPenalty = industrialMult < 1 ? (1 - industrialMult) * 0.65 : 0
+  return clamp(avgRisk * 0.55 + maxRisk * 0.45 + landPenalty + industrialPenalty)
 }
 
 const computeOpportunity = (
@@ -889,18 +1030,19 @@ const computeOpportunity = (
 }
 
 const MAX_SNAP_RADIUS_METERS = 1_500
-const MIN_HABITABLE_COVERAGE = 0.12
 
 const CIVIC_SOFT_CAP = 0.78
 const COMMERCIAL_SOFT_CAP = 0.76
+const PARKING_SOFT_CAP = 0.72
 
 /**
  * Normalizes land penalty caps defensively so even older cached snapshots never
- * turn urban civic campuses / hospitals or mixed-use commercial avenues into hard no-go holes.
+ * turn urban civic campuses / hospitals, commercial avenues, or courtyard parking lots into hard no-go holes.
  */
 const effectiveLandMaxScore = (kind: LandPenaltyArea['kind'], rawMaxScore: number): number => {
   if (kind === 'civic') return Math.max(rawMaxScore, CIVIC_SOFT_CAP)
   if (kind === 'commercial') return Math.max(rawMaxScore, COMMERCIAL_SOFT_CAP)
+  if (kind === 'parking') return Math.max(rawMaxScore, PARKING_SOFT_CAP)
   return rawMaxScore
 }
 
@@ -909,7 +1051,7 @@ const isStrictPhysicalNoGoKind = (kind: LandPenaltyArea['kind']): boolean =>
   kind === 'airport' || kind === 'rail-yard' || kind === 'cemetery'
 
 const isHardNoGoPolygonKind = (kind: LandPenaltyArea['kind']): boolean =>
-  isStrictPhysicalNoGoKind(kind) || kind === 'industrial' || kind === 'parking'
+  isStrictPhysicalNoGoKind(kind) || kind === 'industrial'
 
 const toScore100 = (value: number): number => Math.round(clamp(value) * 100)
 
@@ -1352,14 +1494,20 @@ export class ScoringEngine {
     transit: [],
   }
   private poiGrids: Record<PoiCategory, SpatialPointGrid<IndexedPoiItem>> | null = null
-  private crimeGrid: SpatialPointGrid<{ x: number; y: number }> | null = null
-  private registryGrid: SpatialPointGrid<{ x: number; y: number; weight: number }> | null = null
+  private foodStoreGrid: SpatialPointGrid<IndexedPoiItem> | null = null
+  private parkPolygonsGrid: SpatialBboxGrid<IndexedParkPolygon> | null = null
   private noiseSegmentGrid: SpatialBboxGrid<IndexedNoiseSubSegment & { bbox: ProjectedBbox }> | null = null
   private trafficSegmentGrid: SpatialBboxGrid<IndexedTrafficSubSegment & { bbox: ProjectedBbox }> | null = null
   private landAreaGrid: SpatialBboxGrid<IndexedLandArea> | null = null
   private exclusionAreaGrid: SpatialBboxGrid<IndexedExclusionArea> | null = null
   private exclusionLineGrid: SpatialBboxGrid<IndexedExclusionLine> | null = null
   private boundaryAreasProjected: ProjectedPolygonArea[] = []
+
+  private crimeCoveredMaskByCell: Uint8Array | null = null
+  private industrialMultiplierByCell: Float32Array | null = null
+  private localHubScoreByCell: Float32Array | null = null
+  private hasLocalHubEvidence = false
+  private noiseComplaintCount = 0
 
   private noiseSegmentCount = 0
   private trafficSegmentCount = 0
@@ -1391,6 +1539,7 @@ export class ScoringEngine {
       buildingFootprints,
       residentialSeedGrid,
     } = payload
+    const noiseComplaints = payload.noiseComplaints ?? []
 
     const bounds = city.dataBounds ?? city.bounds
     const cellSizeMeters = renderedCellSizeForBounds(bounds, payload.cellSizeMeters)
@@ -1428,6 +1577,7 @@ export class ScoringEngine {
     this.poisByCategory = poisByCategory
     this.noiseSegmentCount = noiseSegments.length
     this.trafficSegmentCount = trafficSegments.length
+    this.noiseComplaintCount = noiseComplaints.length
 
     // Masks & buffers
     const transportNoiseByCell = new Float32Array(cellCount)
@@ -1438,6 +1588,7 @@ export class ScoringEngine {
     const roadMaskByCell = new Uint8Array(cellCount)
     const noGoMaskByCell = new Uint8Array(cellCount)
     const strictPhysicalNoGoMaskByCell = new Uint8Array(cellCount)
+    const industrialHazardMaskByCell = new Uint8Array(cellCount)
     const overlayInclusionMaskByCell = new Uint8Array(cellCount)
     const overlayExclusionMaskByCell = new Uint8Array(cellCount)
     const cityBoundaryMaskByCell = new Uint8Array(cellCount)
@@ -1495,7 +1646,7 @@ export class ScoringEngine {
       cityBoundaryMaskByCell.fill(1)
     }
 
-    // 2. Build POI spatial hash grids
+    // 2. Build POI spatial hash grids (carrying subKind for grocery/walkability/nightlife tiers)
     const buildPoiGrid = (category: PoiCategory): SpatialPointGrid<IndexedPoiItem> => {
       const list = poisByCategory[category]
       const projected: IndexedPoiItem[] = new Array(list.length)
@@ -1504,6 +1655,7 @@ export class ScoringEngine {
         projected[i] = {
           ...project(poi),
           shopKind: poi.shopKind,
+          subKind: poi.subKind,
           areaSqm: poi.areaSqm ?? 0,
           parkStrength: poi.parkStrength ?? parkStrengthFromArea(poi.areaSqm),
           poi,
@@ -1519,19 +1671,34 @@ export class ScoringEngine {
       transit: buildPoiGrid('transit'),
     }
 
-    // 3. Crime & Registry separable 1D Gaussian KDE + spatial grids for point queries
+    const foodStoreItems = this.poiGrids.groceries.items.filter(
+      (item) => classifyGroceryTier(item) !== 'walkability',
+    )
+    this.foodStoreGrid = new SpatialPointGrid(
+      foodStoreItems.length > 0 ? foodStoreItems : this.poiGrids.groceries.items,
+      widthMeters,
+      heightMeters,
+      500,
+    )
+
+    // 3. Severity-weighted Crime, Registry & 311 Noise Complaints separable 1D Gaussian KDEs
     const crimeBins = new Float32Array(cellCount)
-    const projectedCrimes: Array<{ x: number; y: number }> = []
+    const crimeSeedMask = new Uint8Array(cellCount)
     for (let i = 0; i < crimeIncidents.length; i += 1) {
-      const p = project(crimeIncidents[i])
-      projectedCrimes.push(p)
+      const inc = crimeIncidents[i]
+      const p = project(inc)
+      const weight =
+        typeof inc.severityWeight === 'number' && Number.isFinite(inc.severityWeight)
+          ? inc.severityWeight
+          : crimeSeverityWeight(inc.category, inc.description)
       const col = Math.floor(p.x / cellSizeMeters)
       const row = Math.floor(p.y / cellSizeMeters)
       if (col >= 0 && col < cols && row >= 0 && row < rows) {
-        crimeBins[row * cols + col] += 1
+        const idx = row * cols + col
+        crimeBins[idx] += weight
+        crimeSeedMask[idx] = 1
       }
     }
-    this.crimeGrid = new SpatialPointGrid(projectedCrimes, widthMeters, heightMeters, 300)
 
     const crimeDensity =
       crimeIncidents.length > 0
@@ -1546,18 +1713,15 @@ export class ScoringEngine {
         : new Float32Array(cellCount)
 
     const registryBins = new Float32Array(cellCount)
-    const projectedRegistry: Array<{ x: number; y: number; weight: number }> = []
     for (let i = 0; i < registryRiskPoints.length; i += 1) {
       const rp = registryRiskPoints[i]
       const p = project(rp)
-      projectedRegistry.push({ x: p.x, y: p.y, weight: rp.weight })
       const col = Math.floor(p.x / cellSizeMeters)
       const row = Math.floor(p.y / cellSizeMeters)
       if (col >= 0 && col < cols && row >= 0 && row < rows) {
         registryBins[row * cols + col] += rp.weight
       }
     }
-    this.registryGrid = new SpatialPointGrid(projectedRegistry, widthMeters, heightMeters, 400)
 
     const registryDensity =
       registryRiskPoints.length > 0
@@ -1571,23 +1735,54 @@ export class ScoringEngine {
           )
         : new Float32Array(cellCount)
 
-    // 4. Noise segments & Traffic segments rasterization + spatial indexing
+    const noiseComplaintBins = new Float32Array(cellCount)
+    for (let i = 0; i < noiseComplaints.length; i += 1) {
+      const p = project(noiseComplaints[i])
+      const col = Math.floor(p.x / cellSizeMeters)
+      const row = Math.floor(p.y / cellSizeMeters)
+      if (col >= 0 && col < cols && row >= 0 && row < rows) {
+        noiseComplaintBins[row * cols + col] += 1
+      }
+    }
+
+    const noiseComplaintDensity =
+      noiseComplaints.length > 0
+        ? convolveSeparableGaussian(
+            noiseComplaintBins,
+            cols,
+            rows,
+            cellSizeMeters,
+            NOISE_COMPLAINT_SIGMA_METERS,
+            NOISE_COMPLAINT_RADIUS_METERS,
+          )
+        : new Float32Array(cellCount)
+
+    // 4. Noise segments (differentiated by roadClass; ignore short heliport/apron stubs < 500m)
     const noiseSubSegments: Array<IndexedNoiseSubSegment & { bbox: ProjectedBbox }> = []
     for (let s = 0; s < noiseSegments.length; s += 1) {
       const segment = noiseSegments[s]
       if (segment.points.length < 2) continue
-      const radius = noiseSegmentRadius(segment.kind)
-      const softSq = radius.soft * radius.soft
+      const params = noiseSegmentParams(segment.kind, segment.roadClass)
+      if (!params) continue
       const pts = segment.points.map(project)
+      if (segment.kind === 'airport') {
+        // Real commercial runways are >= 500m; short heliports/taxiways must not cast a 4.2km jet cone
+        let segLen = 0
+        for (let i = 1; i < pts.length; i += 1) {
+          segLen += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+        }
+        if (segLen < 500) continue
+      }
+      const softSq = params.soft * params.soft
 
       for (let i = 1; i < pts.length; i += 1) {
         const a = pts[i - 1]
         const b = pts[i]
         const bbox: ProjectedBbox = {
-          minX: Math.min(a.x, b.x) - radius.soft,
-          maxX: Math.max(a.x, b.x) + radius.soft,
-          minY: Math.min(a.y, b.y) - radius.soft,
-          maxY: Math.max(a.y, b.y) + radius.soft,
+          minX: Math.min(a.x, b.x) - params.soft,
+          maxX: Math.max(a.x, b.x) + params.soft,
+          minY: Math.min(a.y, b.y) - params.soft,
+          maxY: Math.max(a.y, b.y) + params.soft,
         }
         noiseSubSegments.push({
           ax: a.x,
@@ -1595,8 +1790,9 @@ export class ScoringEngine {
           bx: b.x,
           by: b.y,
           kind: segment.kind,
-          hard: radius.hard,
-          soft: radius.soft,
+          hard: params.hard,
+          soft: params.soft,
+          floorScore: params.floorScore,
           bbox,
         })
 
@@ -1614,7 +1810,12 @@ export class ScoringEngine {
             const dSq = pointToSegmentDistanceSquared(x, y, a.x, a.y, b.x, b.y)
             if (dSq > softSq) continue
             const dist = Math.sqrt(dSq)
-            const score = transportNoiseScore(dist, segment.kind)
+            const score = transportNoiseScoreWithParams(
+              dist,
+              params.hard,
+              params.soft,
+              params.floorScore,
+            )
             const idx = rowOffset + col
             if (score < transportNoiseByCell[idx]) {
               transportNoiseByCell[idx] = score
@@ -1766,10 +1967,17 @@ export class ScoringEngine {
 
       const hardNoGo = isHardNoGoPolygonKind(area.kind) && areaMaxScore <= 0
       const strictPhysicalNoGo = isStrictPhysicalNoGoKind(area.kind)
+      const isHeavyIndustrialHazard =
+        area.kind === 'airport' ||
+        area.kind === 'rail-yard' ||
+        (area.kind === 'industrial' && projectedPolygonAreaSqm(pts) >= INDUSTRIAL_HAZARD_MIN_AREA_SQM)
 
       rasterizePolygonScanline(pts, holes, cols, rows, cellSizeMeters, (rowOffset, startCol, endCol) => {
         for (let col = startCol; col <= endCol; col += 1) {
           const idx = rowOffset + col
+          if (isHeavyIndustrialHazard) {
+            industrialHazardMaskByCell[idx] = 1
+          }
           if (area.kind === 'water') {
             waterMaskByCell[idx] = 1
             overlayExclusionMaskByCell[idx] = 1
@@ -1815,10 +2023,10 @@ export class ScoringEngine {
     }
     this.landAreaGrid = new SpatialBboxGrid(indexedLandAreas, widthMeters, heightMeters, 600)
 
-    // 6. Park polygons -> exclude from residential heatmap overlay
+    // 6. Park polygons (>= 6,000 sqm) -> exclude from residential heatmap overlay
     for (let i = 0; i < poisByCategory.parks.length; i += 1) {
       const park = poisByCategory.parks[i]
-      if (!park.points || park.points.length < 3) continue
+      if (!park.points || park.points.length < 3 || (park.areaSqm ?? 0) < 6_000) continue
       const pts = park.points.map(project)
       rasterizePolygonScanline(pts, [], cols, rows, cellSizeMeters, (rowOffset, startCol, endCol) => {
         for (let col = startCol; col <= endCol; col += 1) {
@@ -1870,7 +2078,7 @@ export class ScoringEngine {
 
     for (let i = 0; i < poisByCategory.parks.length; i += 1) {
       const park = poisByCategory.parks[i]
-      if (!park.points || park.points.length < 3) continue
+      if (!park.points || park.points.length < 3 || (park.areaSqm ?? 0) < 6_000) continue
       const indexed = toBboxIndexedPolygon({ points: park.points })
       if (indexed) {
         overlayExclusionAreas.push(indexed)
@@ -2064,12 +2272,19 @@ export class ScoringEngine {
     const hasLandInclusionEvidence = nonExcludedIncludedCount >= minHabitableInclusionCells
     this.hasHabitableLandInclusion = hasLandInclusionEvidence
 
-    // 9. Compute scale-invariant crime & registry baselines over covered (positive-density) city land cells
+    // 9. Compute scale-invariant crime, registry & 311 noise-complaint baselines over covered city land cells
     let crimeActiveCount = 0
     let crimeSum = 0
     let registryActiveCount = 0
     let registrySum = 0
+    let complaintActiveCount = 0
+    let complaintSum = 0
+    let hasIndustrialHazard = false
+    let hasWaterCells = false
+
     for (let i = 0; i < cellCount; i += 1) {
+      if (industrialHazardMaskByCell[i]) hasIndustrialHazard = true
+      if (waterMaskByCell[i]) hasWaterCells = true
       if (cityBoundaryMaskByCell[i] && !waterMaskByCell[i]) {
         if (crimeDensity[i] > 1e-4) {
           crimeActiveCount += 1
@@ -2079,34 +2294,330 @@ export class ScoringEngine {
           registryActiveCount += 1
           registrySum += registryDensity[i]
         }
+        if (noiseComplaintDensity[i] > 1e-4) {
+          complaintActiveCount += 1
+          complaintSum += noiseComplaintDensity[i]
+        }
       }
     }
     const averageCrimeDensity = crimeActiveCount > 0 ? crimeSum / crimeActiveCount : 0
     const averageRegistryDensity = registryActiveCount > 0 ? registrySum / registryActiveCount : 0
-
-    // 10. Compute all 7 factor scores per cell using bounded spatial hash grids
-    const criteriaById = Object.fromEntries(
-      INITIAL_CRITERIA.map((c) => [c.id, c]),
-    ) as Record<CriterionId, Criterion>
-
-    const parksCrit = criteriaById.parks
-    const groceriesCrit = criteriaById.groceries
-    const transitCrit = criteriaById.transit
-    const centerCrit = criteriaById.center
-
-    const parksMaxSearch = parksCrit.thresholdKm * 1000 + 360
-    const groceriesReach = groceriesCrit.thresholdKm * 1000
-    const transitReach = transitCrit.thresholdKm * 1000
-
-    const parksGrid = this.poiGrids.parks
-    const groceriesGrid = this.poiGrids.groceries
-    const noiseGrid = this.poiGrids.noise
-    const transitGrid = this.poiGrids.transit
-    const cx = this.scoringCenterMeters.x
-    const cy = this.scoringCenterMeters.y
-
+    const averageNoiseComplaintDensity =
+      complaintActiveCount > 0 ? complaintSum / complaintActiveCount : 0
     const hasCrimeData = crimeIncidents.length > 0 && averageCrimeDensity > 0
     const hasRegistryData = registryRiskPoints.length > 0 && averageRegistryDensity > 0
+    const hasNoiseComplaints = noiseComplaints.length > 0 && averageNoiseComplaintDensity > 0
+
+    // 9b. Crime jurisdiction coverage mask (2-pass EDT <= 750m from actual reported incidents)
+    const crimeCoveredMaskByCell = new Uint8Array(cellCount)
+    if (hasCrimeData) {
+      const crimeSeedDistSq = computeSquaredDistanceTransform(crimeSeedMask, cols, rows)
+      const covRadiusCells = CRIME_COVERAGE_RADIUS_METERS / cellSizeMeters
+      const covMaxSq = covRadiusCells * covRadiusCells
+      for (let i = 0; i < cellCount; i += 1) {
+        if (crimeSeedDistSq[i] <= covMaxSq) {
+          crimeCoveredMaskByCell[i] = 1
+        }
+      }
+    }
+    this.crimeCoveredMaskByCell = crimeCoveredMaskByCell
+
+    // 9c. Industrial / rail-yard / airport proximity multiplier (2-pass EDT: 0..540m -> 0.64..1.0)
+    const industrialMultiplierByCell = new Float32Array(cellCount)
+    industrialMultiplierByCell.fill(1)
+    if (hasIndustrialHazard) {
+      const indDistSq = computeSquaredDistanceTransform(industrialHazardMaskByCell, cols, rows)
+      for (let i = 0; i < cellCount; i += 1) {
+        const distMeters = Math.sqrt(indDistSq[i]) * cellSizeMeters
+        if (distMeters < INDUSTRIAL_HAZARD_RADIUS_METERS) {
+          industrialMultiplierByCell[i] =
+            0.64 + 0.36 * smoothstep(0, INDUSTRIAL_HAZARD_RADIUS_METERS, distMeters)
+        }
+      }
+    }
+    this.industrialMultiplierByCell = industrialMultiplierByCell
+
+    // 10a. Tiered Park Perimeter 2-pass EDT + Scenic Non-Industrial Waterfront Bonus
+    const sigParkSeedMask = new Uint8Array(cellCount)
+    const nbhdParkSeedMask = new Uint8Array(cellCount)
+    const pocketParkSeedMask = new Uint8Array(cellCount)
+    let hasSigParks = false
+    let hasNbhdParks = false
+    let hasPocketParks = false
+    const indexedParkPolygons: IndexedParkPolygon[] = []
+
+    const stampDisk = (mask: Uint8Array, cx: number, cy: number, radiusMeters: number) => {
+      const rCells = Math.max(1, Math.ceil(radiusMeters / cellSizeMeters))
+      const rSq = radiusMeters * radiusMeters
+      const c0 = Math.floor(cx / cellSizeMeters)
+      const r0 = Math.floor(cy / cellSizeMeters)
+      const minC = Math.max(0, c0 - rCells)
+      const maxC = Math.min(cols - 1, c0 + rCells)
+      const minR = Math.max(0, r0 - rCells)
+      const maxR = Math.min(rows - 1, r0 + rCells)
+      for (let r = minR; r <= maxR; r += 1) {
+        const dy = r * cellSizeMeters + halfCell - cy
+        const dySq = dy * dy
+        const rowOff = r * cols
+        for (let c = minC; c <= maxC; c += 1) {
+          const dx = c * cellSizeMeters + halfCell - cx
+          if (dx * dx + dySq <= rSq) {
+            mask[rowOff + c] = 1
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < poisByCategory.parks.length; i += 1) {
+      const park = poisByCategory.parks[i]
+      const areaSqm = park.areaSqm ?? 0
+      const hasPoly = Boolean(park.points && park.points.length >= 3)
+      const isSig = areaSqm >= 50_000
+      const isNbhd =
+        isSig ||
+        areaSqm >= 6_000 ||
+        hasPoly ||
+        park.subKind === 'nature_reserve' ||
+        park.subKind === 'garden'
+
+      if (hasPoly && park.points) {
+        const pts = park.points.map(project)
+        indexedParkPolygons.push({
+          poi: park,
+          points: pts,
+          bbox: projectedBbox(pts, 450),
+        })
+        rasterizePolygonScanline(pts, [], cols, rows, cellSizeMeters, (rowOffset, s, e) => {
+          for (let c = s; c <= e; c += 1) {
+            const idx = rowOffset + c
+            pocketParkSeedMask[idx] = 1
+            if (isNbhd) nbhdParkSeedMask[idx] = 1
+            if (isSig) sigParkSeedMask[idx] = 1
+          }
+        })
+        // Also stamp centroid in case a narrow linear park sits between scanlines
+        const cp = project(park)
+        const pc = Math.floor(cp.x / cellSizeMeters)
+        const pr = Math.floor(cp.y / cellSizeMeters)
+        if (pc >= 0 && pc < cols && pr >= 0 && pr < rows) {
+          const idx = pr * cols + pc
+          pocketParkSeedMask[idx] = 1
+          if (isNbhd) nbhdParkSeedMask[idx] = 1
+          if (isSig) sigParkSeedMask[idx] = 1
+        }
+        hasPocketParks = true
+        if (isNbhd) hasNbhdParks = true
+        if (isSig) hasSigParks = true
+      } else {
+        const cp = project(park)
+        const pc = Math.floor(cp.x / cellSizeMeters)
+        const pr = Math.floor(cp.y / cellSizeMeters)
+        if (pc >= 0 && pc < cols && pr >= 0 && pr < rows) {
+          const idx = pr * cols + pc
+          pocketParkSeedMask[idx] = 1
+          hasPocketParks = true
+          if (isNbhd) {
+            nbhdParkSeedMask[idx] = 1
+            hasNbhdParks = true
+          }
+          if (isSig) {
+            const eqRad = Math.min(220, Math.sqrt(areaSqm / Math.PI) * 0.6)
+            stampDisk(sigParkSeedMask, cp.x, cp.y, eqRad)
+            hasSigParks = true
+          }
+        }
+      }
+    }
+    this.parkPolygonsGrid = new SpatialBboxGrid(indexedParkPolygons, widthMeters, heightMeters, 600)
+
+    const sigParkDistSq = hasSigParks
+      ? computeSquaredDistanceTransform(sigParkSeedMask, cols, rows)
+      : null
+    const nbhdParkDistSq = hasNbhdParks
+      ? computeSquaredDistanceTransform(nbhdParkSeedMask, cols, rows)
+      : null
+    const pocketParkDistSq = hasPocketParks
+      ? computeSquaredDistanceTransform(pocketParkSeedMask, cols, rows)
+      : null
+    const waterDistSq = hasWaterCells
+      ? computeSquaredDistanceTransform(waterMaskByCell, cols, rows)
+      : null
+
+    // 10b. Smooth Sigmoidal Transit (2-pass EDT — O(N), zero 900m cliff)
+    const transitSeedMask = new Uint8Array(cellCount)
+    let hasTransitStations = false
+    for (let i = 0; i < poisByCategory.transit.length; i += 1) {
+      const p = project(poisByCategory.transit[i])
+      const col = Math.floor(p.x / cellSizeMeters)
+      const row = Math.floor(p.y / cellSizeMeters)
+      if (col >= 0 && col < cols && row >= 0 && row < rows) {
+        transitSeedMask[row * cols + col] = 1
+        hasTransitStations = true
+      }
+    }
+    const transitDistSq = hasTransitStations
+      ? computeSquaredDistanceTransform(transitSeedMask, cols, rows)
+      : null
+
+    // 10c. Nightlife Venue Density (separable 1D Gaussian KDE — distinguishes 1 pub vs 15 clubs)
+    const nightlifeBins = new Float32Array(cellCount)
+    let hasNightlifeVenues = false
+    for (let i = 0; i < poisByCategory.noise.length; i += 1) {
+      const poi = poisByCategory.noise[i]
+      const p = project(poi)
+      const col = Math.floor(p.x / cellSizeMeters)
+      const row = Math.floor(p.y / cellSizeMeters)
+      if (col >= 0 && col < cols && row >= 0 && row < rows) {
+        nightlifeBins[row * cols + col] += nightlifeVenueWeight(poi.subKind)
+        hasNightlifeVenues = true
+      }
+    }
+    const nightlifeDensity = hasNightlifeVenues
+      ? convolveSeparableGaussian(
+          nightlifeBins,
+          cols,
+          rows,
+          cellSizeMeters,
+          NIGHTLIFE_SIGMA_METERS,
+          NIGHTLIFE_RADIUS_METERS,
+        )
+      : null
+
+    // 10d. Quality Groceries + Capped Convenience + Everyday Walkability + Polycentric Local Hub KDEs
+    const qualityFoodBins = new Float32Array(cellCount)
+    const convenienceBins = new Float32Array(cellCount)
+    const walkabilityBins = new Float32Array(cellCount)
+    const localHubBins = new Float32Array(cellCount)
+    let hasQualityFood = false
+    let hasConvenience = false
+    let hasWalkabilityPois = false
+    let hasLocalHubSeeds = false
+
+    for (let i = 0; i < poisByCategory.groceries.length; i += 1) {
+      const poi = poisByCategory.groceries[i]
+      const p = project(poi)
+      const col = Math.floor(p.x / cellSizeMeters)
+      const row = Math.floor(p.y / cellSizeMeters)
+      if (col < 0 || col >= cols || row < 0 || row >= rows) continue
+      const idx = row * cols + col
+      const tier = classifyGroceryTier(poi)
+
+      if (tier === 'supermarket' || tier === 'grocery') {
+        const w = qualityFoodWeight({
+          areaSqm: poi.areaSqm ?? 0,
+          shopKind: poi.shopKind,
+          subKind: poi.subKind,
+        })
+        qualityFoodBins[idx] += w
+        hasQualityFood = true
+        localHubBins[idx] += tier === 'supermarket' ? 2.2 : 1.4
+        hasLocalHubSeeds = true
+      } else if (tier === 'convenience') {
+        convenienceBins[idx] += 0.45
+        hasConvenience = true
+        localHubBins[idx] += 0.3
+        hasLocalHubSeeds = true
+      } else {
+        walkabilityBins[idx] += walkabilityWeight(poi.subKind)
+        hasWalkabilityPois = true
+        localHubBins[idx] += poi.subKind === 'pharmacy' ? 0.4 : 0.9
+        hasLocalHubSeeds = true
+      }
+    }
+
+    for (let i = 0; i < poisByCategory.transit.length; i += 1) {
+      const p = project(poisByCategory.transit[i])
+      const col = Math.floor(p.x / cellSizeMeters)
+      const row = Math.floor(p.y / cellSizeMeters)
+      if (col >= 0 && col < cols && row >= 0 && row < rows) {
+        localHubBins[row * cols + col] += 1.5
+        hasLocalHubSeeds = true
+      }
+    }
+
+    for (let i = 0; i < poisByCategory.parks.length; i += 1) {
+      const park = poisByCategory.parks[i]
+      const p = project(park)
+      const col = Math.floor(p.x / cellSizeMeters)
+      const row = Math.floor(p.y / cellSizeMeters)
+      if (col >= 0 && col < cols && row >= 0 && row < rows) {
+        localHubBins[row * cols + col] += (park.areaSqm ?? 0) >= 25_000 ? 0.8 : 0.25
+        hasLocalHubSeeds = true
+      }
+    }
+
+    const qualityFoodDensity = hasQualityFood
+      ? convolveSeparableGaussian(
+          qualityFoodBins,
+          cols,
+          rows,
+          cellSizeMeters,
+          FOOD_QUALITY_SIGMA_METERS,
+          FOOD_QUALITY_RADIUS_METERS,
+        )
+      : null
+    const convenienceDensity = hasConvenience
+      ? convolveSeparableGaussian(
+          convenienceBins,
+          cols,
+          rows,
+          cellSizeMeters,
+          CONVENIENCE_SIGMA_METERS,
+          CONVENIENCE_RADIUS_METERS,
+        )
+      : null
+    const walkabilityDensity = hasWalkabilityPois
+      ? convolveSeparableGaussian(
+          walkabilityBins,
+          cols,
+          rows,
+          cellSizeMeters,
+          WALKABILITY_SIGMA_METERS,
+          WALKABILITY_RADIUS_METERS,
+        )
+      : null
+    const localHubDensity = hasLocalHubSeeds
+      ? convolveSeparableGaussian(
+          localHubBins,
+          cols,
+          rows,
+          cellSizeMeters,
+          LOCAL_HUB_SIGMA_METERS,
+          LOCAL_HUB_RADIUS_METERS,
+        )
+      : null
+
+    // Compute p95 of localHubDensity over positive city land cells for polycentric Center
+    const localHubScoreByCell = new Float32Array(cellCount)
+    let hasLocalHubEvidence = false
+    if (localHubDensity) {
+      const positiveHubs: number[] = []
+      for (let i = 0; i < cellCount; i += 1) {
+        if (cityBoundaryMaskByCell[i] && !waterMaskByCell[i] && localHubDensity[i] > 1e-4) {
+          positiveHubs.push(localHubDensity[i])
+        }
+      }
+      if (positiveHubs.length > 5) {
+        positiveHubs.sort((a, b) => a - b)
+        const hubP95 = positiveHubs[Math.floor((positiveHubs.length - 1) * 0.95)]
+        if (hubP95 > 1e-4) {
+          hasLocalHubEvidence = true
+          for (let i = 0; i < cellCount; i += 1) {
+            localHubScoreByCell[i] = clamp(localHubDensity[i] / hubP95)
+          }
+        }
+      }
+    }
+    this.localHubScoreByCell = localHubScoreByCell
+    this.hasLocalHubEvidence = hasLocalHubEvidence
+
+    // 10e. Assemble all 7 factor scores per cell in O(cellCount)
+    const centerCrit =
+      INITIAL_CRITERIA.find((c) => c.id === 'center') ?? INITIAL_CRITERIA[4]
+    const cx = this.scoringCenterMeters.x
+    const cy = this.scoringCenterMeters.y
+    const logFoodMax = Math.log1p(18)
+    const logWalkMax = Math.log1p(18)
 
     for (let row = 0; row < rows; row += 1) {
       const y = row * cellSizeMeters + halfCell
@@ -2116,11 +2627,14 @@ export class ScoringEngine {
         const idx = rowOffset + col
         const x = col * cellSizeMeters + halfCell
 
-        // Center access
+        // Polycentric Center access (50% CBD + 50% local walkable amenity hub)
         const centerDistKm = Math.hypot(x - cx, y - cy) / 1000
-        factorScores.center[idx] = scoreByDistance(centerDistKm, centerCrit)
+        const cbdScore = scoreByDistance(centerDistKm, centerCrit)
+        factorScores.center[idx] = hasLocalHubEvidence
+          ? clamp(0.5 * cbdScore + 0.5 * localHubScoreByCell[idx])
+          : cbdScore
 
-        // Crime & Registry (scale-invariant relative KDE)
+        // Severity-weighted Crime & Registry (scale-invariant relative KDE)
         factorScores.crime[idx] = hasCrimeData
           ? densityToSafetyScore(crimeDensity[idx], averageCrimeDensity)
           : 0.5
@@ -2128,40 +2642,53 @@ export class ScoringEngine {
           ? densityToSafetyScore(registryDensity[idx], averageRegistryDensity)
           : 0.5
 
-        // Nightlife + transport noise
-        const nightlifeDist = noiseGrid.nearestDistanceWithin(x, y, NIGHTLIFE_SOFT_METERS)
-        const nightlifeScore = nightlifeNoiseScore(nightlifeDist)
-        factorScores.noise[idx] = Math.min(nightlifeScore, transportNoiseByCell[idx])
+        // Nightlife density + road-class transport + calibrated traffic + NYC 311 complaints
+        const nightlifeScore = nightlifeDensity
+          ? nightlifeDensityToScore(nightlifeDensity[idx])
+          : 1
+        const complaintScore = hasNoiseComplaints
+          ? densityToSafetyScore(noiseComplaintDensity[idx], averageNoiseComplaintDensity, 2.2)
+          : 1
+        factorScores.noise[idx] = Math.min(nightlifeScore, transportNoiseByCell[idx], complaintScore)
 
-        // Transit
-        const transitDist = transitGrid.nearestDistanceWithin(x, y, transitReach)
-        factorScores.transit[idx] = Number.isFinite(transitDist)
-          ? clamp(1 - transitDist / transitReach)
+        // Smooth sigmoidal Transit
+        factorScores.transit[idx] = transitDistSq
+          ? transitDistanceToScore(Math.sqrt(transitDistSq[idx]) * cellSizeMeters)
+          : 0.5
+
+        // Tiered Park Perimeter + Scenic Non-Industrial Waterfront Bonus
+        const tierA = sigParkDistSq
+          ? Math.exp(-Math.pow((Math.sqrt(sigParkDistSq[idx]) * cellSizeMeters) / 680, 1.45))
           : 0
+        const tierB = nbhdParkDistSq
+          ? 0.8 * Math.exp(-Math.pow((Math.sqrt(nbhdParkDistSq[idx]) * cellSizeMeters) / 430, 1.45))
+          : 0
+        const tierC = pocketParkDistSq
+          ? 0.5 * Math.exp(-Math.pow((Math.sqrt(pocketParkDistSq[idx]) * cellSizeMeters) / 260, 1.45))
+          : 0
+        let parkScore = Math.max(tierA, tierB, tierC)
 
-        // Parks (area-weighted strength & reach via spatial hash)
-        let bestPark = 0
-        parksGrid.forEachWithin(x, y, parksMaxSearch, (park) => {
-          const dist = Math.hypot(x - park.x, y - park.y)
-          const eqRadius = Math.sqrt(Math.max(0, park.areaSqm) / Math.PI)
-          const coreRadius = Math.min(350, eqRadius * 0.45)
-          const reach = parksCrit.thresholdKm * 1000 * (0.18 + park.parkStrength * 0.82)
-          if (dist - coreRadius >= reach) return
-          const score =
-            park.parkStrength * clamp(1 - Math.max(0, dist - coreRadius) / reach)
-          if (score > bestPark) bestPark = score
-        })
-        factorScores.parks[idx] = bestPark
+        if (waterDistSq && industrialMultiplierByCell[idx] > 0.88) {
+          const distWater = Math.sqrt(waterDistSq[idx]) * cellSizeMeters
+          if (distWater <= WATERFRONT_BONUS_FAR_METERS) {
+            const waterBonus =
+              WATERFRONT_BONUS_MAX *
+              (1 - smoothstep(WATERFRONT_BONUS_NEAR_METERS, WATERFRONT_BONUS_FAR_METERS, distWater))
+            parkScore = clamp(parkScore + waterBonus)
+          }
+        }
+        factorScores.parks[idx] = parkScore
 
-        // Groceries (supply-weighted sum within reach via spatial hash)
-        let weightedSupply = 0
-        groceriesGrid.forEachWithin(x, y, groceriesReach, (grocery) => {
-          const dist = Math.hypot(x - grocery.x, y - grocery.y)
-          if (dist > groceriesReach) return
-          weightedSupply +=
-            grocerySupplyWeight(grocery) * Math.pow(1 - dist / groceriesReach, 1.35)
-        })
-        factorScores.groceries[idx] = clamp(weightedSupply / 7.5)
+        // Quality Groceries (capped convenience) + Everyday Walkability (log-saturated)
+        const qFood = qualityFoodDensity ? qualityFoodDensity[idx] : 0
+        const cFood = convenienceDensity ? Math.min(2.0, convenienceDensity[idx]) : 0
+        const foodScore = clamp(Math.log1p(qFood + cFood) / logFoodMax)
+        if (walkabilityDensity) {
+          const walkScore = clamp(Math.log1p(walkabilityDensity[idx]) / logWalkMax)
+          factorScores.groceries[idx] = clamp(0.74 * foodScore + 0.26 * walkScore)
+        } else {
+          factorScores.groceries[idx] = foodScore
+        }
       }
     }
 
@@ -2270,19 +2797,39 @@ export class ScoringEngine {
 
     const activeArrays = activeCriteria.map((c) => sf.factorScores[c.id])
     const activeWeights = activeCriteria.map((c) => c.weight)
+    const activeIds = activeCriteria.map((c) => c.id)
     const activeLen = activeCriteria.length
+    const crimeCoveredMask = this.crimeCoveredMaskByCell
+    const industrialMultArr = this.industrialMultiplierByCell
+    const noiseFactorArr = sf.factorScores.noise
+    const crimeFactorArr = sf.factorScores.crime
 
     for (let i = 0; i < cellCount; i += 1) {
+      const hasCrimeAtCell =
+        sf.hasCrimeData && (crimeCoveredMask ? crimeCoveredMask[i] === 1 : true)
       let score = 0.5
       if (totalWeight > 0) {
         let weighted = 0
+        let cellWeight = 0
         for (let k = 0; k < activeLen; k += 1) {
-          weighted += activeArrays[k][i] * activeWeights[k]
+          if (activeIds[k] === 'crime' && !hasCrimeAtCell) {
+            continue
+          }
+          const w = activeWeights[k]
+          weighted += activeArrays[k][i] * w
+          cellWeight += w
         }
-        score = weighted / totalWeight
+        score = cellWeight > 0 ? weighted / cellWeight : 0.5
       }
 
-      const capped = Math.min(score, sf.landScoreCapByCell[i])
+      const indMult = industrialMultArr ? industrialMultArr[i] : 1
+      const hazardMult = computeHazardMultiplier(
+        noiseFactorArr[i],
+        crimeFactorArr[i],
+        hasCrimeAtCell,
+        indMult,
+      )
+      const capped = Math.min(score * hazardMult, sf.landScoreCapByCell[i])
       rawScores[i] = capped
 
       const hasLandInc =
@@ -2341,6 +2888,8 @@ export class ScoringEngine {
 
     for (let i = 0; i < cellCount; i += 1) {
       const isHabitable = eligibleMask[i] === 1
+      const hasCrimeAtCell =
+        sf.hasCrimeData && (crimeCoveredMask ? crimeCoveredMask[i] === 1 : true)
       const normalized =
         isHabitable && useRelative
           ? clamp((rawScores[i] - normLow) / range)
@@ -2357,13 +2906,15 @@ export class ScoringEngine {
         scoreTotal += finalScore
       }
 
+      const indMult = industrialMultArr ? industrialMultArr[i] : 1
       const risk = computeCompositeRisk(
         noiseArr[i],
         crimeArr[i],
         registryArr[i],
         sf.landScoreCapByCell[i],
+        indMult,
         !isHabitable,
-        sf.hasCrimeData,
+        hasCrimeAtCell,
         sf.hasRegistryData,
       )
       riskScores[i] = risk
@@ -2557,7 +3108,7 @@ export class ScoringEngine {
         const dist = Math.sqrt(dSq)
         if (dist < nearestDist) nearestDist = dist
         if (dist <= seg.soft) {
-          const score = transportNoiseScore(dist, seg.kind)
+          const score = transportNoiseScoreWithParams(dist, seg.hard, seg.soft, seg.floorScore)
           if (score < bestScore) bestScore = score
         }
       }
@@ -2578,6 +3129,48 @@ export class ScoringEngine {
     }
 
     return { score: bestScore, nearestMeters: nearestDist }
+  }
+
+  private findNearestParkWithPerimeter(
+    x: number,
+    y: number,
+  ): { poi: Poi | null; distance: number } {
+    const nearestCentroid = this.poiGrids?.parks.findNearest(x, y)
+    let bestPoi: Poi | null = nearestCentroid?.item?.poi ?? null
+    let bestDist = nearestCentroid?.distance ?? Number.POSITIVE_INFINITY
+
+    if (this.parkPolygonsGrid) {
+      const candidates = this.parkPolygonsGrid.candidatesAt(x, y)
+      for (let i = 0; i < candidates.length; i += 1) {
+        const poly = candidates[i]
+        if (
+          x < poly.bbox.minX ||
+          x > poly.bbox.maxX ||
+          y < poly.bbox.minY ||
+          y > poly.bbox.maxY
+        ) {
+          continue
+        }
+        if (pointInPolygon(x, y, poly.points)) {
+          return { poi: poly.poi, distance: 0 }
+        }
+        const pts = poly.points
+        let minEdgeSq = bestDist * bestDist
+        for (let k = 0, j = pts.length - 1; k < pts.length; j = k, k += 1) {
+          const dSq = pointToSegmentDistanceSquared(x, y, pts[j].x, pts[j].y, pts[k].x, pts[k].y)
+          if (dSq < minEdgeSq) {
+            minEdgeSq = dSq
+          }
+        }
+        const edgeDist = Math.sqrt(minEdgeSq)
+        if (edgeDist < bestDist) {
+          bestDist = edgeDist
+          bestPoi = poly.poi
+        }
+      }
+    }
+
+    return { poi: bestPoi, distance: bestDist }
   }
 
   private scoreCheckpoints(
@@ -2614,7 +3207,6 @@ export class ScoringEngine {
     const idx = row * sf.cols + col
     if (
       sf.cityBoundaryMaskByCell[idx] !== 1 ||
-      sf.coverageMask[idx] < MIN_HABITABLE_COVERAGE ||
       sf.waterMaskByCell[idx] === 1 ||
       sf.roadMaskByCell[idx] === 1 ||
       sf.noGoMaskByCell[idx] === 1 ||
@@ -2696,7 +3288,6 @@ export class ScoringEngine {
       const idx = row * sf.cols + col
       if (
         sf.cityBoundaryMaskByCell[idx] !== 1 ||
-        sf.coverageMask[idx] < MIN_HABITABLE_COVERAGE ||
         sf.waterMaskByCell[idx] === 1 ||
         sf.roadMaskByCell[idx] === 1 ||
         sf.noGoMaskByCell[idx] === 1 ||
@@ -2818,7 +3409,6 @@ export class ScoringEngine {
       (!origLandInfo.isWater && origLandInfo.cap === 0 && !origHasRes)
     const origHasOverlayInc = inFieldBounds && Boolean(sf.overlayInclusionMaskByCell[cellIndex])
     const origHasOverlayExcl = inFieldBounds && Boolean(sf.overlayExclusionMaskByCell[cellIndex])
-    const origLowCoverage = !inFieldBounds || sf.coverageMask[cellIndex] < MIN_HABITABLE_COVERAGE
     const origExcluded =
       !inFieldBounds ||
       !origInsideBoundary ||
@@ -2827,7 +3417,6 @@ export class ScoringEngine {
       origIsNoGo ||
       origVectorExcl === 'area' ||
       origHasOverlayExcl ||
-      origLowCoverage ||
       (this.hasHabitableLandInclusion && !origHasOverlayInc && !origHasRes)
 
     if (origExcluded) {
@@ -2881,89 +3470,89 @@ export class ScoringEngine {
     const criteriaById = Object.fromEntries(
       criteria.map((c) => [c.id, c]),
     ) as Record<CriterionId, Criterion>
-    const parksCrit = criteriaById.parks ?? INITIAL_CRITERIA[0]
     const groceriesCrit = criteriaById.groceries ?? INITIAL_CRITERIA[1]
-    const transitCrit = criteriaById.transit ?? INITIAL_CRITERIA[3]
     const centerCrit = criteriaById.center ?? INITIAL_CRITERIA[4]
 
-    // Parks (exact same math as buildField)
-    const nearestPark = this.poiGrids.parks.findNearest(p.x, p.y)
-    let parkScore = 0
-    const parksMaxSearch = parksCrit.thresholdKm * 1000 + 360
-    this.poiGrids.parks.forEachWithin(p.x, p.y, parksMaxSearch, (park) => {
-      const dist = Math.hypot(p.x - park.x, p.y - park.y)
-      const eqRadius = Math.sqrt(Math.max(0, park.areaSqm) / Math.PI)
-      const coreRadius = Math.min(350, eqRadius * 0.45)
-      const reach = parksCrit.thresholdKm * 1000 * (0.18 + park.parkStrength * 0.82)
-      const score =
-        park.parkStrength * clamp(1 - Math.max(0, dist - coreRadius) / reach)
-      if (score > parkScore) parkScore = score
-    })
+    // Parks (exact parity with buildField's tiered perimeter EDT + scenic waterfront bonus)
+    const nearestPark = this.findNearestParkWithPerimeter(p.x, p.y)
+    const parkScore = clamp(
+      sampleFieldBilinear(sf.factorScores.parks, sf.cols, sf.rows, sf.cellSizeMeters, p.x, p.y),
+    )
 
-    // Groceries (exact same math as buildField)
-    const nearestGrocery = this.poiGrids.groceries.findNearest(p.x, p.y)
+    // Groceries & everyday walkability (exact parity with buildField's log-saturated KDEs)
+    const foodGrid = this.foodStoreGrid ?? this.poiGrids.groceries
+    const nearestGrocery = foodGrid.findNearest(p.x, p.y)
     const groceriesReach = groceriesCrit.thresholdKm * 1000
-    let weightedSupply = 0
     let nearbyGroceries = 0
-    this.poiGrids.groceries.forEachWithin(p.x, p.y, groceriesReach, (grocery) => {
+    foodGrid.forEachWithin(p.x, p.y, groceriesReach, (grocery) => {
       const dist = Math.hypot(p.x - grocery.x, p.y - grocery.y)
-      if (dist > groceriesReach) return
-      nearbyGroceries += 1
-      weightedSupply +=
-        grocerySupplyWeight(grocery) * Math.pow(1 - dist / groceriesReach, 1.35)
+      if (dist <= groceriesReach) {
+        nearbyGroceries += 1
+      }
     })
-    const groceryScore = clamp(weightedSupply / 7.5)
+    const groceryScore = clamp(
+      sampleFieldBilinear(sf.factorScores.groceries, sf.cols, sf.rows, sf.cellSizeMeters, p.x, p.y),
+    )
 
-    // Noise (EXACT SAME transport + traffic + nightlife formula as buildField!)
+    // Noise (bilinear field sample guarantees <= 2pt map-vs-inspector parity; exact distances for detail)
     const nearestNightlife = this.poiGrids.noise.findNearest(p.x, p.y)
-    const nightlifeScore = nightlifeNoiseScore(nearestNightlife.distance)
     const transportNoise = this.transportNoiseAtProjected(p.x, p.y)
-    const noiseScore = Math.min(nightlifeScore, transportNoise.score)
+    const noiseScore = clamp(
+      sampleFieldBilinear(sf.factorScores.noise, sf.cols, sf.rows, sf.cellSizeMeters, p.x, p.y),
+    )
 
-    // Transit
+    // Smooth sigmoidal Transit
     const nearestTransit = this.poiGrids.transit.findNearest(p.x, p.y)
-    const transitScore = scoreByDistance(nearestTransit.distance / 1000, transitCrit)
+    const transitScore =
+      this.poisByCategory.transit.length > 0
+        ? transitDistanceToScore(nearestTransit.distance)
+        : 0.5
 
-    // Center access
+    // Polycentric Center access (50% CBD + 50% local walkable amenity hub)
     const centerDistMeters = Math.hypot(
       p.x - this.scoringCenterMeters.x,
       p.y - this.scoringCenterMeters.y,
     )
-    const centerScore = scoreByDistance(centerDistMeters / 1000, centerCrit)
+    const cbdScore = scoreByDistance(centerDistMeters / 1000, centerCrit)
+    const centerScore =
+      this.hasLocalHubEvidence && this.localHubScoreByCell
+        ? clamp(
+            0.5 * cbdScore +
+              0.5 *
+                sampleFieldBilinear(
+                  this.localHubScoreByCell,
+                  sf.cols,
+                  sf.rows,
+                  sf.cellSizeMeters,
+                  p.x,
+                  p.y,
+                ),
+          )
+        : cbdScore
 
-    // Crime (EXACT SAME scale-invariant meter-based Gaussian KDE as buildField)
-    let crimeScore = 0.5
-    if (sf.hasCrimeData && this.crimeGrid) {
-      const twoSigmaSq = 2 * CRIME_KDE_SIGMA_METERS * CRIME_KDE_SIGMA_METERS
-      const maxDistSq = CRIME_RADIUS_METERS * CRIME_RADIUS_METERS
-      let localDensity = 0
-      this.crimeGrid.forEachWithin(p.x, p.y, CRIME_RADIUS_METERS, (inc) => {
-        const dx = p.x - inc.x
-        const dy = p.y - inc.y
-        const dSq = dx * dx + dy * dy
-        if (dSq <= maxDistSq) {
-          localDensity += Math.exp(-dSq / twoSigmaSq)
-        }
-      })
-      crimeScore = densityToSafetyScore(localDensity, sf.averageCrimeDensity)
-    }
+    // Severity-weighted Crime gated by jurisdiction coverage mask (bilinear field sample -> 100% map parity)
+    const isCrimeCoveredAtPoint =
+      sf.hasCrimeData &&
+      (this.crimeCoveredMaskByCell ? this.crimeCoveredMaskByCell[cellIndex] === 1 : true)
+    const crimeScore = isCrimeCoveredAtPoint
+      ? clamp(
+          sampleFieldBilinear(sf.factorScores.crime, sf.cols, sf.rows, sf.cellSizeMeters, p.x, p.y),
+        )
+      : 0.5
 
-    // Registry (EXACT SAME scale-invariant meter-based Gaussian KDE as buildField)
-    let registryScore = 0.5
-    if (sf.hasRegistryData && this.registryGrid) {
-      const twoSigmaSq = 2 * REGISTRY_KDE_SIGMA_METERS * REGISTRY_KDE_SIGMA_METERS
-      const maxDistSq = REGISTRY_RISK_RADIUS_METERS * REGISTRY_RISK_RADIUS_METERS
-      let localDensity = 0
-      this.registryGrid.forEachWithin(p.x, p.y, REGISTRY_RISK_RADIUS_METERS, (rp) => {
-        const dx = p.x - rp.x
-        const dy = p.y - rp.y
-        const dSq = dx * dx + dy * dy
-        if (dSq <= maxDistSq) {
-          localDensity += rp.weight * Math.exp(-dSq / twoSigmaSq)
-        }
-      })
-      registryScore = densityToSafetyScore(localDensity, sf.averageRegistryDensity)
-    }
+    // Registry (bilinear field sample -> 100% map parity)
+    const registryScore = sf.hasRegistryData
+      ? clamp(
+          sampleFieldBilinear(
+            sf.factorScores.registry,
+            sf.cols,
+            sf.rows,
+            sf.cellSizeMeters,
+            p.x,
+            p.y,
+          ),
+        )
+      : 0.5
 
     // Land & exclusion status (exact vector checks for hard exclusions; cell cap for scorable land so map & inspector agree)
     const landInfo = this.landCapAtProjected(p.x, p.y)
@@ -3001,8 +3590,8 @@ export class ScoringEngine {
       (hasLandEvidence && !hasOverlayInclusion && !hasResidentialSignal)
     const landCap = isExcluded ? 0 : cellLandCap
 
-    // Compute exact normalized score consistent with the map field
-    const activeCriteria = getActiveCriteria(criteria, sf.hasCrimeData, sf.hasRegistryData)
+    // Compute exact normalized score consistent with the map field (including jurisdiction-gated crime + hazard multiplier)
+    const activeCriteria = getActiveCriteria(criteria, isCrimeCoveredAtPoint, sf.hasRegistryData)
     const factorValueMap: Record<CriterionId, number> = {
       parks: parkScore,
       groceries: groceryScore,
@@ -3024,7 +3613,27 @@ export class ScoringEngine {
       rawPointScore = weighted / totalWeight
     }
 
-    const cappedPointScore = Math.min(rawPointScore, landCap)
+    const industrialMult = this.industrialMultiplierByCell
+      ? clamp(
+          sampleFieldBilinear(
+            this.industrialMultiplierByCell,
+            sf.cols,
+            sf.rows,
+            sf.cellSizeMeters,
+            p.x,
+            p.y,
+          ),
+          0.64,
+          1,
+        )
+      : 1
+    const hazardMult = computeHazardMultiplier(
+      noiseScore,
+      crimeScore,
+      isCrimeCoveredAtPoint,
+      industrialMult,
+    )
+    const cappedPointScore = Math.min(rawPointScore * hazardMult, landCap)
     const scoreRange = this.lastMaxScore - this.lastMinScore
     let score = 0
     if (!isExcluded) {
@@ -3039,11 +3648,11 @@ export class ScoringEngine {
       ? 0
       : hasResidentialSignal
         ? landCap < 1
-          ? landCap
-          : 0.88
+          ? Math.min(landCap, industrialMult)
+          : clamp(0.88 * industrialMult)
         : hasLandEvidence
-          ? Math.min(landCap, 0.5)
-          : 0.65
+          ? Math.min(landCap, 0.5 * industrialMult)
+          : clamp(0.65 * industrialMult)
 
     const landLevel = isWater
       ? 'water'
@@ -3076,7 +3685,7 @@ export class ScoringEngine {
                   : 'Land data unavailable'
 
     const noiseLevel = noiseScore >= 0.7 ? 'low' : noiseScore >= 0.45 ? 'moderate' : 'high'
-    const crimeLevel = !sf.hasCrimeData
+    const crimeLevel = !isCrimeCoveredAtPoint
       ? 'unknown'
       : crimeScore >= 0.65
         ? 'low'
@@ -3096,12 +3705,12 @@ export class ScoringEngine {
         id: 'parks',
         label: 'Parks',
         score: toScore100(parkScore),
-        detail: nearestPark.item
-          ? `${nearestPark.item.poi.name}, ${formatMetersEn(nearestPark.distance)}`
+        detail: nearestPark.poi
+          ? `${nearestPark.poi.name}, ${formatMetersEn(nearestPark.distance)}`
           : 'No parks mapped',
         summary: formatMetersEn(nearestPark.distance),
         metrics: {
-          nearestName: nearestPark.item?.poi.name,
+          nearestName: nearestPark.poi?.name,
           distanceMeters: finiteOrNull(nearestPark.distance),
           hasData: this.poisByCategory.parks.length > 0,
         },
@@ -3136,6 +3745,7 @@ export class ScoringEngine {
           hasData:
             this.noiseSegmentCount > 0 ||
             this.trafficSegmentCount > 0 ||
+            this.noiseComplaintCount > 0 ||
             this.poisByCategory.noise.length > 0,
           level: noiseLevel,
         },
@@ -3171,14 +3781,16 @@ export class ScoringEngine {
         score: toScore100(crimeScore),
         detail: !sf.hasCrimeData
           ? 'No live crime data'
-          : crimeLevel === 'low'
-            ? 'Below city baseline'
-            : crimeLevel === 'moderate'
-              ? 'Near city baseline'
-              : 'Above city baseline',
+          : !isCrimeCoveredAtPoint
+            ? 'Outside crime data coverage'
+            : crimeLevel === 'low'
+              ? 'Below city baseline'
+              : crimeLevel === 'moderate'
+                ? 'Near city baseline'
+                : 'Above city baseline',
         metrics: {
-          hasData: sf.hasCrimeData,
-          distanceMeters: sf.hasCrimeData ? CRIME_RADIUS_METERS : null,
+          hasData: isCrimeCoveredAtPoint,
+          distanceMeters: isCrimeCoveredAtPoint ? CRIME_RADIUS_METERS : null,
           level: crimeLevel,
         },
       },
@@ -3232,8 +3844,9 @@ export class ScoringEngine {
       crimeScore,
       registryScore,
       landCap,
+      industrialMult,
       isExcluded,
-      sf.hasCrimeData,
+      isCrimeCoveredAtPoint,
       sf.hasRegistryData,
     )
     const opportunityScore = computeOpportunity(
@@ -3247,7 +3860,7 @@ export class ScoringEngine {
     const baseConfidence = clamp(
       dataCoverage * 0.72 +
         (landCap < 1 ? 0.1 : 0.18) +
-        (sf.hasCrimeData ? 0.07 : 0) +
+        (isCrimeCoveredAtPoint ? 0.07 : 0) +
         (sf.hasRegistryData ? 0.03 : 0),
     )
     const landConfidence = isExcluded
@@ -3305,10 +3918,14 @@ export class ScoringEngine {
       {
         id: 'crime',
         label: 'Crime',
-        value: sf.hasCrimeData ? `Radius ${CRIME_RADIUS_METERS} m` : 'Not available',
-        tone: sf.hasCrimeData ? 'good' : 'neutral',
-        distanceMeters: sf.hasCrimeData ? CRIME_RADIUS_METERS : null,
-        statusCode: sf.hasCrimeData ? 'live' : 'empty',
+        value: isCrimeCoveredAtPoint
+          ? `Radius ${CRIME_RADIUS_METERS} m`
+          : sf.hasCrimeData
+            ? 'Outside coverage'
+            : 'Not available',
+        tone: isCrimeCoveredAtPoint ? 'good' : 'neutral',
+        distanceMeters: isCrimeCoveredAtPoint ? CRIME_RADIUS_METERS : null,
+        statusCode: isCrimeCoveredAtPoint ? 'live' : 'empty',
       },
       {
         id: 'registry',

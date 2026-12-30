@@ -496,15 +496,120 @@ function loadLegacySeed() {
   }
 }
 
-const GROCERY_SHOP_VALUES = new Set(['supermarket', 'grocery', 'greengrocer', 'convenience'])
-const ALCOHOL_SHOP_VALUES = new Set(['alcohol', 'wine', 'beverages'])
-const ALCOHOL_MARKERS = ['alcohol', 'liquor', 'wine', 'beer', 'spirits', 'vodka', 'whisky', 'whiskey']
+const SUPERMARKET_VALUES = new Set(['supermarket'])
+const QUALITY_GROCERY_VALUES = new Set([
+  'grocery',
+  'greengrocer',
+  'organic',
+  'health_food',
+  'farm',
+  'deli',
+  'butcher',
+  'seafood',
+])
+const CONVENIENCE_VALUES = new Set(['convenience'])
+const WALKABILITY_AMENITY_VALUES = new Set(['cafe', 'pharmacy', 'library'])
+const WALKABILITY_SHOP_VALUES = new Set(['bakery', 'books'])
+const ALCOHOL_SHOP_VALUES = new Set([
+  'alcohol',
+  'wine',
+  'beverages',
+  'tobacco',
+  'e-cigarette',
+  'cannabis',
+])
+const EXCLUDED_GROCERY_MARKERS = [
+  'alcohol',
+  'liquor',
+  'wine',
+  'beer',
+  'craft beer',
+  'spirits',
+  'vodka',
+  'whisky',
+  'whiskey',
+  'smoke shop',
+  'smoke &',
+  'vape',
+  'tobacco',
+  'cigar',
+  'cannabis',
+  'dispensary',
+  'dollar tree',
+  'dollar general',
+  'family dollar',
+  '99 cents',
+  'cvs',
+  'walgreens',
+  'rite aid',
+  'newsstand',
+]
 
-function isGrocery(tags = {}) {
+function classifyPoiTags(tags = {}) {
+  const amenity = tags.amenity ?? ''
   const shop = tags.shop ?? ''
+  const leisure = tags.leisure ?? ''
   const name = [tags.name, tags.brand, tags.operator].filter(Boolean).join(' ').toLowerCase()
-  if (ALCOHOL_SHOP_VALUES.has(shop) || ALCOHOL_MARKERS.some((m) => name.includes(m))) return false
-  return GROCERY_SHOP_VALUES.has(shop)
+
+  if (leisure === 'park' || leisure === 'garden' || leisure === 'nature_reserve') {
+    return { category: 'parks', subKind: leisure }
+  }
+  if (['bar', 'pub', 'nightclub', 'music_venue'].includes(amenity) || leisure === 'nightclub') {
+    return {
+      category: 'noise',
+      subKind:
+        amenity === 'nightclub' || leisure === 'nightclub' || amenity === 'music_venue'
+          ? 'nightclub'
+          : 'bar',
+    }
+  }
+  if (
+    ['station', 'stop_position'].includes(tags.public_transport ?? '') ||
+    ['station', 'subway_entrance', 'tram_stop'].includes(tags.railway ?? '')
+  ) {
+    return { category: 'transit', subKind: tags.railway || tags.public_transport || 'transit' }
+  }
+  if (WALKABILITY_AMENITY_VALUES.has(amenity)) {
+    return { category: 'groceries', subKind: amenity }
+  }
+  if (WALKABILITY_SHOP_VALUES.has(shop)) {
+    return { category: 'groceries', subKind: shop }
+  }
+  if (ALCOHOL_SHOP_VALUES.has(shop) || EXCLUDED_GROCERY_MARKERS.some((m) => name.includes(m))) {
+    return null
+  }
+  if (SUPERMARKET_VALUES.has(shop)) return { category: 'groceries', subKind: 'supermarket' }
+  if (QUALITY_GROCERY_VALUES.has(shop)) return { category: 'groceries', subKind: 'grocery' }
+  if (CONVENIENCE_VALUES.has(shop)) return { category: 'groceries', subKind: 'convenience' }
+  return null
+}
+
+function crimeSeverityWeight(category = '', description = '') {
+  const text = `${category} ${description}`.toLowerCase()
+  if (
+    /(homicide|murder|manslaughter|shooting|firearm|weapon|gun|robbery|aggravated assault|felony assault|assault|rape|sex|kidnap|arson|drug|narcotic|controlled substance|prostitution|violent|strangul|stabbing|battery)/.test(
+      text,
+    )
+  ) {
+    return 3.0
+  }
+  if (
+    /(burglary|breaking|auto theft|motor vehicle theft|stolen|vandal|malicious|trespass|harass|threat|disorderly|grand larceny|larceny from|felony|anti-social|criminal-damage|public-order)/.test(
+      text,
+    )
+  ) {
+    return 1.5
+  }
+  if (
+    /(shoplift|retail|fraud|forgery|embezzle|counterfeit|towed|motor vehicle accident|traffic|missing|lost property|found property|investigate|sick assist|medical|warrant|license|verbal|non-criminal|admin|parking|bicycle|other-theft|other-crime)/.test(
+      text,
+    )
+  ) {
+    return 0.25
+  }
+  if (/part one|felony/.test(text)) return 2.0
+  if (/part three/.test(text)) return 0.35
+  return 0.75
 }
 
 function centroidForPts(pts) {
@@ -519,15 +624,17 @@ function parsePois(elements, clipBounds) {
   const pois = []
   for (const el of elements) {
     const tags = el.tags ?? {}
-    let category = null
-    if (tags.leisure === 'park') category = 'parks'
-    else if (isGrocery(tags)) category = 'groceries'
-    else if (['bar', 'pub', 'nightclub', 'music_venue'].includes(tags.amenity ?? '') || tags.leisure === 'nightclub') category = 'noise'
-    else if (['station', 'stop_position'].includes(tags.public_transport ?? '') || ['station', 'subway_entrance', 'tram_stop'].includes(tags.railway ?? '')) category = 'transit'
+    const classified = classifyPoiTags(tags)
+    if (!classified) continue
+    const { category, subKind } = classified
+    const isWalkability =
+      category === 'groceries' && ['cafe', 'pharmacy', 'library', 'bakery', 'books'].includes(subKind)
 
-    if (!category) continue
-
-    const rings = category === 'parks' || category === 'groceries' ? polygonAreasFromEl(el).map((a) => a.points) : []
+    const rings =
+      category === 'parks' ||
+      (category === 'groceries' && (subKind === 'supermarket' || subKind === 'grocery'))
+        ? polygonAreasFromEl(el).map((a) => a.points)
+        : []
     let lat = el.lat ?? el.center?.lat
     let lng = el.lon ?? el.center?.lon
 
@@ -545,33 +652,45 @@ function parsePois(elements, clipBounds) {
 
     if (!boundsContainPoint(BOSTON_BOUNDS, { lat, lng })) continue
 
+    const areaSqm = Math.round(rings.reduce((acc, r) => acc + polygonAreaSqm(r, BOSTON_BOUNDS), 0))
+
+    // Filter out tiny private backyard gardens (< 1,500 sqm) so public parks dominate & seed stays compact
+    if (category === 'parks' && subKind === 'garden' && areaSqm < 1_500 && !tags.name) continue
+
+    const isUnnamedPocketPark = category === 'parks' && !tags.name && areaSqm < 6_000
     const key =
       category === 'transit'
         ? `${category}-${(Math.round(lat * 2500) / 2500).toFixed(4)}-${(Math.round(lng * 2500) / 2500).toFixed(4)}`
-        : `${category}-${lat.toFixed(5)}-${lng.toFixed(5)}`
+        : isWalkability
+          ? `walk-${subKind}-${(Math.round(lat * 1050) / 1050).toFixed(4)}-${(Math.round(lng * 1050) / 1050).toFixed(4)}`
+          : category === 'parks' && subKind === 'garden' && areaSqm < 4_000
+            ? `garden-${(Math.round(lat * 600) / 600).toFixed(4)}-${(Math.round(lng * 600) / 600).toFixed(4)}`
+            : isUnnamedPocketPark
+              ? `pocket-park-${(Math.round(lat * 800) / 800).toFixed(4)}-${(Math.round(lng * 800) / 800).toFixed(4)}`
+              : `${category}-${subKind}-${lat.toFixed(5)}-${lng.toFixed(5)}`
     if (seen.has(key)) continue
     seen.add(key)
 
-    const areaSqm = Math.round(rings.reduce((acc, r) => acc + polygonAreaSqm(r, BOSTON_BOUNDS), 0))
-
     let parkPoints
-    // Keep simplified park polygons for major parks >= 35,000 sqm for crisp canvas cutouts
-    if (category === 'parks' && rings[0] && areaSqm >= 35_000) {
+    // Keep simplified park polygons for major parks >= 30,000 sqm for crisp perimeter EDT + canvas cutouts
+    if (category === 'parks' && rings[0] && areaSqm >= 30_000) {
       const clipped = clipPolygon(rings[0], clipBounds)
       if (clipped.length >= 3) {
-        const simp = simplifyRing(clipped, 40, BOSTON_BOUNDS)
+        const simp = simplifyRing(clipped, 50, BOSTON_BOUNDS)
         if (simp.length >= 3) parkPoints = simp
       }
     }
 
     const poi = {
       id: `${el.type[0]}${el.id}`,
-      name: tags.name ?? (category === 'parks' ? 'Park' : category === 'groceries' ? 'Store' : category === 'noise' ? 'Venue' : 'Station'),
+      name: isWalkability
+        ? subKind
+        : (tags.name ?? (category === 'parks' ? 'Park' : category === 'groceries' ? 'Store' : category === 'noise' ? 'Venue' : 'Station')),
       category,
+      subKind,
       lat: round5(lat),
       lng: round5(lng),
     }
-    if (tags.shop) poi.shopKind = tags.shop
     if (areaSqm > 0) poi.areaSqm = areaSqm
     if (category === 'parks') poi.parkStrength = Math.round(parkStrengthFromArea(areaSqm) * 1000) / 1000
     if (parkPoints) poi.points = parkPoints
@@ -604,8 +723,8 @@ function clipAndSimplifyArea(area, clipBounds, tolMeters, minAreaSqm = 0) {
   if (clippedOuter.length < 3) return []
   const outerArea = polygonAreaSqm(clippedOuter, BOSTON_BOUNDS)
   if (outerArea < minAreaSqm) return []
-  // Use slightly coarser tolerance on huge coastlines (e.g. Gulf of Maine -> ~350-500 vertices)
-  const effectiveTol = clippedOuter.length > 400 ? Math.max(tolMeters, 42) : tolMeters
+  // Use slightly coarser tolerance on huge coastlines (e.g. Gulf of Maine -> ~300-450 vertices)
+  const effectiveTol = clippedOuter.length > 400 ? Math.max(tolMeters, 55) : tolMeters
   const simpOuter = simplifyRing(clippedOuter, effectiveTol, BOSTON_BOUNDS)
   if (simpOuter.length < 3) return []
 
@@ -634,8 +753,27 @@ function clipAndSimplifyArea(area, clipBounds, tolMeters, minAreaSqm = 0) {
 const HARD_WATER = new Set(['basin', 'canal', 'dock', 'lagoon', 'lake', 'moat', 'oxbow', 'pond', 'reflecting_pool', 'reservoir', 'river', 'stream_pool'])
 const SURFACE_WATERWAYS = new Set(['canal', 'dock', 'river', 'riverbank'])
 
+const isUndergroundTags = (tags = {}) => {
+  const layer = tags.layer !== undefined ? Number(tags.layer) : 0
+  return (
+    tags.location === 'underground' ||
+    tags.covered === 'yes' ||
+    (tags.tunnel !== undefined && tags.tunnel !== 'no') ||
+    (Number.isFinite(layer) && layer < 0)
+  )
+}
+
+const isElevatedTags = (tags = {}) => {
+  const layer = tags.layer !== undefined ? Number(tags.layer) : 0
+  return (
+    (tags.bridge !== undefined && tags.bridge !== 'no') ||
+    tags.embankment === 'yes' ||
+    (Number.isFinite(layer) && layer > 0)
+  )
+}
+
 function landTemplate(tags = {}) {
-  const underground = tags.location === 'underground' || tags.covered === 'yes' || (tags.tunnel !== undefined && tags.tunnel !== 'no')
+  const underground = isUndergroundTags(tags)
   const isWater =
     tags.natural === 'water' ||
     tags.natural === 'bay' ||
@@ -648,8 +786,17 @@ function landTemplate(tags = {}) {
     tags.landuse === 'basin'
   if (isWater) return { kind: 'water', maxScore: 0 }
   if (tags.aeroway) return { kind: 'airport', maxScore: 0 }
-  if (tags.railway === 'yard' || tags.railway === 'station' || tags.landuse === 'railway') return { kind: 'rail-yard', maxScore: 0 }
-  if (tags.landuse === 'industrial') return { kind: 'industrial', maxScore: 0 }
+  if (
+    !underground &&
+    (tags.railway === 'yard' ||
+      (tags.railway === 'station' && tags.station !== 'subway') ||
+      tags.landuse === 'railway')
+  ) {
+    return { kind: 'rail-yard', maxScore: 0 }
+  }
+  if (tags.landuse === 'industrial' || tags.power === 'plant' || tags.man_made === 'wastewater_plant') {
+    return { kind: 'industrial', maxScore: 0 }
+  }
   if (tags.landuse === 'cemetery' || tags.amenity === 'grave_yard') return { kind: 'cemetery', maxScore: 0 }
   if (tags.landuse === 'commercial' || tags.landuse === 'retail') return { kind: 'commercial', maxScore: 0.76 }
   if (['school', 'university', 'college', 'hospital'].includes(tags.amenity ?? '') || ['education', 'institutional'].includes(tags.landuse ?? '')) {
@@ -676,23 +823,32 @@ function parseLandAndTransport(elements, clipBounds) {
 
   for (const el of elements) {
     const tags = el.tags ?? {}
+    const underground = isUndergroundTags(tags)
 
     const highway = tags.highway
-    const noiseKind = tags.aeroway
-      ? 'airport'
-      : tags.railway && ['rail', 'light_rail', 'subway'].includes(tags.railway)
-        ? 'rail'
-        : highway && ['motorway', 'trunk', 'primary'].includes(highway)
-          ? 'road'
-          : null
+    const railway = tags.railway
+    const isSurfaceNoiseRail =
+      railway &&
+      ((railway === 'rail' || railway === 'light_rail') ||
+        (railway === 'subway' && isElevatedTags(tags)))
+    const noiseKind = underground
+      ? null
+      : tags.aeroway === 'runway'
+        ? 'airport'
+        : isSurfaceNoiseRail
+          ? 'rail'
+          : highway && ['motorway', 'trunk', 'primary'].includes(highway)
+            ? 'road'
+            : null
+    const noiseClass = noiseKind === 'rail' ? railway : highway
 
     if (noiseKind && el.geometry && el.geometry.length >= 2) {
       const pts = el.geometry.map((p) => ({ lat: p.lat, lng: p.lon }))
       const clippedParts = clipPolyline(pts, clipBounds)
       for (const part of clippedParts) {
-        const key = `${noiseKind}|${highway ?? ''}`
+        const key = `${noiseKind}|${noiseClass ?? ''}`
         pushNoise(key, part)
-        if (highway && ['motorway', 'trunk'].includes(highway)) {
+        if (!underground && highway && ['motorway', 'trunk'].includes(highway)) {
           rawMajorRoads.push(part)
         }
       }
@@ -728,15 +884,15 @@ function parseLandAndTransport(elements, clipBounds) {
 
     const minArea =
       tmpl.kind === 'water'
-        ? 10_000
+        ? 14_000
         : tmpl.kind === 'land'
           ? 8_000
           : tmpl.kind === 'airport'
             ? 4_000
             : tmpl.kind === 'rail-yard'
               ? 10_000
-              : 28_000
-    const tol = tmpl.kind === 'water' ? 36 : tmpl.kind === 'airport' ? 28 : 36
+              : 32_000
+    const tol = tmpl.kind === 'water' ? 40 : tmpl.kind === 'airport' ? 30 : 40
 
     const areas = polygonAreasFromEl(el)
     for (let idx = 0; idx < areas.length; idx += 1) {
@@ -765,8 +921,8 @@ function parseLandAndTransport(elements, clipBounds) {
     const [kind, roadClass] = bucketKey.split('|')
     const stitched = stitchPolylines(rawParts, 0.00022)
     for (const chain of stitched) {
-      const simp = simplifyPolyline(chain, kind === 'airport' ? 40 : 42, BOSTON_BOUNDS)
-      const minLen = kind === 'airport' ? 140 : 210
+      const simp = simplifyPolyline(chain, kind === 'airport' ? 40 : 50, BOSTON_BOUNDS)
+      const minLen = kind === 'airport' ? 500 : 220
       if (simp.length < 2 || polylineLengthMeters(simp, BOSTON_BOUNDS) < minLen) continue
       noiseSegments.push({
         id: `n${noiseCounter++}`,
@@ -801,7 +957,7 @@ function parseLandAndTransport(elements, clipBounds) {
 async function fetchBostonCrime(bounds) {
   const cutoff = new Date(Date.now() - 365 * 86400_000).toISOString().slice(0, 10)
   const makeSql = (dateClause) => `
-SELECT "_id", "INCIDENT_NUMBER", "UCR_PART", "Lat", "Long"
+SELECT "_id", "INCIDENT_NUMBER", "OFFENSE_DESCRIPTION", "UCR_PART", "Lat", "Long"
 FROM "${CRIME_RESOURCE_ID}"
 WHERE "Lat" IS NOT NULL AND "Long" IS NOT NULL
   AND "Lat" ~ '^-?[0-9]+(\\.[0-9]+)?$'
@@ -832,10 +988,17 @@ LIMIT 24000`
     const lng = Number(r.Long)
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue
     if (!boundsContainPoint(bounds, { lat, lng })) continue
-    valid.push({ lat: round5(lat), lng: round5(lng), category: r.UCR_PART ?? 'Incident' })
+    const category = r.UCR_PART ?? ''
+    const description = r.OFFENSE_DESCRIPTION ?? ''
+    valid.push({
+      lat: round5(lat),
+      lng: round5(lng),
+      category,
+      severityWeight: crimeSeverityWeight(category, description),
+    })
   }
 
-  // Uniform stratified sample of ~1,200 incidents preserves scale-invariant KDE (r > 0.98) at ~95 KB
+  // Uniform stratified sample of ~1,200 incidents preserves scale-invariant severity-weighted KDE
   const TARGET_COUNT = 1200
   const stride = Math.max(1, valid.length / TARGET_COUNT)
   const sampled = []
@@ -848,9 +1011,10 @@ LIMIT 24000`
       lng: item.lng,
       category: item.category,
       description: '',
+      severityWeight: item.severityWeight,
     })
   }
-  console.log(`  [crime] ${valid.length} live incidents -> ${sampled.length} stratified sample`)
+  console.log(`  [crime] ${valid.length} live incidents -> ${sampled.length} severity-weighted sample`)
   return sampled
 }
 
@@ -1030,15 +1194,20 @@ async function main() {
   const legacy = loadLegacySeed()
   const bbox = `${BOSTON_BOUNDS.south},${BOSTON_BOUNDS.west},${BOSTON_BOUNDS.north},${BOSTON_BOUNDS.east}`
 
-  // 1. POIs
+  // 1. POIs (parks/gardens/reserves + food stores + walkability cafes/bakeries/pharmacies/libraries + nightlife + transit)
   let pois = []
   try {
-    const poiQuery = `[out:json][timeout:45];(
-      node["leisure"="park"](${bbox});way["leisure"="park"](${bbox});relation["leisure"="park"](${bbox});
-      node["shop"~"^(supermarket|grocery|greengrocer|convenience)$"](${bbox});
-      way["shop"~"^(supermarket|grocery|greengrocer|convenience)$"](${bbox});
+    const poiQuery = `[out:json][timeout:50];(
+      node["leisure"~"^(park|garden|nature_reserve)$"](${bbox});
+      way["leisure"~"^(park|garden|nature_reserve)$"](${bbox});
+      relation["leisure"~"^(park|nature_reserve)$"](${bbox});
+      node["shop"~"^(supermarket|grocery|greengrocer|convenience|organic|health_food|deli|bakery|books)$"](${bbox});
+      way["shop"~"^(supermarket|grocery|greengrocer|convenience|organic)$"](${bbox});
+      relation["shop"="supermarket"](${bbox});
+      node["amenity"~"^(cafe|pharmacy|library)$"](${bbox});
       node["amenity"~"^(bar|pub|nightclub|music_venue)$"](${bbox});
       way["amenity"~"^(bar|pub|nightclub|music_venue)$"](${bbox});
+      node["leisure"="nightclub"](${bbox});
       node["public_transport"~"^(station|stop_position)$"](${bbox});
       node["railway"~"^(station|subway_entrance|tram_stop)$"](${bbox});
       way["railway"="station"](${bbox});
@@ -1054,7 +1223,7 @@ async function main() {
       points: undefined,
     }))
   }
-  await sleep(800)
+  await sleep(1000)
 
   // 2. Transport + Noise + Airport + Rail
   let noiseSegments = []
@@ -1102,11 +1271,15 @@ async function main() {
   landPenaltyAreas.push(...waterAreas)
   await sleep(800)
 
-  // 4. Landuse masks (industrial, civic, commercial, cemetery, rail-yard, major residential)
+  // 4. Landuse masks (industrial, power/wastewater plants, civic, commercial, cemetery, rail-yard, major residential)
   try {
     const landQuery = `[out:json][timeout:45];(
       way["landuse"~"^(railway|industrial|commercial|retail|cemetery|residential|education|institutional)$"](${bbox});
       relation["landuse"~"^(railway|industrial|commercial|retail|cemetery|residential|education|institutional)$"](${bbox});
+      way["power"="plant"](${bbox});
+      relation["power"="plant"](${bbox});
+      way["man_made"="wastewater_plant"](${bbox});
+      relation["man_made"="wastewater_plant"](${bbox});
       way["amenity"~"^(university|college|hospital|grave_yard)$"](${bbox});
       relation["amenity"~"^(university|college|hospital|grave_yard)$"](${bbox});
     );out geom;`

@@ -6,6 +6,7 @@ import {
   fetchBuildingFootprints,
   fetchCrimeIncidents,
   fetchNoiseAndLandMasks,
+  fetchNoiseComplaints,
   fetchPois,
   fetchTrafficSegments,
   loadBostonSeedV2,
@@ -14,6 +15,7 @@ import {
   supportsBostonCrimeData,
   supportsLocalRegistryRiskData,
   supportsMassDotTrafficData,
+  supportsNoiseComplaintsData,
 } from '../domain/dataSources'
 import { fetchRegistryRiskPoints } from '../domain/registryRisk'
 import type {
@@ -41,6 +43,7 @@ const createInitialState = (): ZoneDataState => ({
   crimeIncidents: [],
   registryRiskPoints: [],
   noiseSegments: [],
+  noiseComplaints: [],
   landPenaltyAreas: [],
   trafficSegments: [],
   buildingFootprints: [],
@@ -164,6 +167,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
         crimeIncidents: main.crimeIncidents,
         registryRiskPoints: main.registryRiskPoints,
         noiseSegments: main.noiseSegments,
+        noiseComplaints: main.noiseComplaints ?? [],
         landPenaltyAreas: main.landPenaltyAreas,
         trafficSegments: main.trafficSegments,
         buildingFootprints: buildings?.buildingFootprints ?? [],
@@ -244,6 +248,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       fallbackBuildings: BuildingDataSnapshot | null,
     ) => {
       const wantCrime = supportsBostonCrimeData(activeCity, activeBounds)
+      const wantNoiseComplaints = supportsNoiseComplaintsData(activeBounds)
       const wantTraffic = supportsMassDotTrafficData(activeCity, activeBounds)
       const wantRegistry = supportsLocalRegistryRiskData(activeCity, activeBounds)
 
@@ -262,6 +267,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
           crimeIncidents: [],
           registryRiskPoints: [],
           noiseSegments: [],
+          noiseComplaints: [],
           landPenaltyAreas: [],
           trafficSegments: [],
           buildingFootprints: [],
@@ -407,13 +413,19 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
             },
           )
 
-      const [poisRes, masksRes, crimeRes, registryRes, trafficRes] = await Promise.allSettled([
-        poisPromise,
-        masksPromise,
-        crimePromise,
-        registryPromise,
-        trafficPromise,
-      ])
+      const noiseComplaintsPromise = wantNoiseComplaints
+        ? fetchNoiseComplaints(signal, activeBounds, force).catch(() => [])
+        : Promise.resolve([])
+
+      const [poisRes, masksRes, crimeRes, registryRes, trafficRes, noiseComplaintsRes] =
+        await Promise.allSettled([
+          poisPromise,
+          masksPromise,
+          crimePromise,
+          registryPromise,
+          trafficPromise,
+          noiseComplaintsPromise,
+        ])
 
       if (signal.aborted) return
 
@@ -426,6 +438,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
               crimeIncidents: prev.crimeIncidents,
               registryRiskPoints: prev.registryRiskPoints,
               noiseSegments: prev.noiseSegments,
+              noiseComplaints: prev.noiseComplaints ?? [],
               landPenaltyAreas: prev.landPenaltyAreas,
               trafficSegments: prev.trafficSegments,
               dataMode: prev.dataMode,
@@ -473,11 +486,17 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
             ? masksRes.value.osmTrafficSegments
             : baseMain?.trafficSegments ?? []
 
+      const noiseComplaints =
+        noiseComplaintsRes.status === 'fulfilled'
+          ? noiseComplaintsRes.value
+          : baseMain?.noiseComplaints ?? []
+
       const mainSnapshot: MainDataSnapshot = {
         pois,
         crimeIncidents,
         registryRiskPoints,
         noiseSegments,
+        noiseComplaints,
         landPenaltyAreas,
         trafficSegments,
         dataMode: allLiveFailed && !baseMain ? 'sample' : 'live',

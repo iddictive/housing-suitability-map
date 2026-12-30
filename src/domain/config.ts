@@ -189,7 +189,7 @@ export const RESOLUTION_OPTIONS = [50, 100, 150, 200] as const
 export const DEFAULT_OVERLAY_OPACITY = 0.52
 export const CRIME_RADIUS_METERS = 220
 export const REGISTRY_RISK_RADIUS_METERS = 350
-export const API_CACHE_VERSION = 'housing-score-v25'
+export const API_CACHE_VERSION = 'housing-score-v26'
 export const API_CACHE_TTL_MS = 1000 * 60 * 60 * 24
 export const API_CACHE_STALE_TTL_MS = 1000 * 60 * 60 * 24 * 7
 export const ZONE_SNAPSHOT_TTL_MS = 1000 * 60 * 60 * 24
@@ -228,10 +228,12 @@ export const CITY_OPTIONS: CityConfig[] = [
     city: 'Boston',
     bounds: BOSTON_BOUNDS,
     boundaryAreas: BOSTON_METRO_BOUNDARY_AREAS,
-    center: BOSTON_CENTER,
+    center: { lat: 42.3588, lng: -71.0707 },
+    scoreCenter: BOSTON_CENTER,
     checkpoints: [
       { name: 'Back Bay', lat: 42.3503, lng: -71.081 },
       { name: 'Beacon Hill', lat: 42.3588, lng: -71.0707 },
+      { name: 'Downtown Crossing', lat: 42.3555, lng: -71.0605 },
       { name: 'South End', lat: 42.3388, lng: -71.0738 },
       { name: 'Fenway', lat: 42.3456, lng: -71.0968 },
       { name: 'Longwood', lat: 42.3385, lng: -71.1065 },
@@ -487,16 +489,16 @@ export const MAJOR_CITIES_BY_REGION: Record<string, string[]> = {
  * `registryRiskPoints` is empty it is hidden from UI controls and excluded from scoring weights.
  */
 export const INITIAL_CRITERIA: Criterion[] = [
-  { id: 'parks', label: 'Parks', enabled: true, weight: 60, thresholdKm: 1.2, mode: 'nearIsGood' },
-  { id: 'groceries', label: 'Groceries', enabled: true, weight: 64, thresholdKm: 1, mode: 'nearIsGood' },
-  { id: 'noise', label: 'Noise', enabled: true, weight: 78, thresholdKm: 1.15, mode: 'farIsGood' },
-  { id: 'transit', label: 'Transit', enabled: true, weight: 62, thresholdKm: 0.9, mode: 'nearIsGood' },
-  { id: 'center', label: 'Center', enabled: true, weight: 84, thresholdKm: 12, mode: 'centerAccess' },
+  { id: 'parks', label: 'Parks', enabled: true, weight: 72, thresholdKm: 1.2, mode: 'nearIsGood' },
+  { id: 'groceries', label: 'Groceries', enabled: true, weight: 68, thresholdKm: 1, mode: 'nearIsGood' },
+  { id: 'noise', label: 'Noise', enabled: true, weight: 84, thresholdKm: 1.15, mode: 'farIsGood' },
+  { id: 'transit', label: 'Transit', enabled: true, weight: 64, thresholdKm: 0.9, mode: 'nearIsGood' },
+  { id: 'center', label: 'Center', enabled: true, weight: 48, thresholdKm: 12, mode: 'centerAccess' },
   {
     id: 'crime',
     label: 'Crime',
     enabled: true,
-    weight: 92,
+    weight: 96,
     thresholdKm: 1,
     mode: 'belowAverageIsGood',
     optionalWhenEmpty: true,
@@ -519,22 +521,22 @@ export const EVALUATION_PROFILES: EvaluationProfile[] = [
   {
     id: 'balanced',
     label: 'Balanced',
-    weights: { parks: 60, groceries: 64, noise: 78, transit: 62, center: 84, crime: 92, registry: 70 },
+    weights: { parks: 72, groceries: 68, noise: 84, transit: 64, center: 48, crime: 96, registry: 70 },
   },
   {
     id: 'quiet',
     label: 'Quiet',
-    weights: { parks: 68, groceries: 48, noise: 100, transit: 38, center: 62, crime: 100, registry: 80 },
+    weights: { parks: 80, groceries: 48, noise: 100, transit: 34, center: 28, crime: 100, registry: 80 },
   },
   {
     id: 'carfree',
     label: 'Car-free',
-    weights: { parks: 52, groceries: 78, noise: 70, transit: 98, center: 96, crime: 86, registry: 65 },
+    weights: { parks: 56, groceries: 84, noise: 68, transit: 100, center: 76, crime: 86, registry: 65 },
   },
   {
     id: 'family',
     label: 'Family',
-    weights: { parks: 86, groceries: 70, noise: 92, transit: 50, center: 56, crime: 100, registry: 90 },
+    weights: { parks: 92, groceries: 74, noise: 94, transit: 48, center: 34, crime: 100, registry: 90 },
   },
 ]
 
