@@ -46,6 +46,7 @@ import type {
   Poi,
   PoiCategory,
   PointAnalysis,
+  PolygonArea,
   SavedSite,
   ScoreScaleMode,
   ThemeMode,
@@ -69,6 +70,7 @@ type ResolvedRegionMeta = {
   city: string
   state: string
   countryCode: CountryCode
+  boundaryAreas?: PolygonArea[]
 }
 
 const DIRECTIONAL_SUFFIX_RE = /\b(Center|North|South|East|West)$/i
@@ -250,15 +252,30 @@ export default function App() {
   const preSearchDetentRef = useRef<SheetDetent>('peek')
   const urlSyncTimerRef = useRef<number | null>(null)
 
-  const activeCity = useMemo(
-    () =>
-      selectedRegionBounds
-        ? buildCustomRegionCity(baseCity, selectedRegionBounds)
-        : baseCity,
-    [baseCity, selectedRegionBounds],
-  )
-
   const activeRegionKey = selectedRegionBounds ? regionBoundsKey(selectedRegionBounds) : null
+
+  const activeRegionBoundaries = useMemo(() => {
+    if (
+      !selectedRegionBounds ||
+      !resolvedRegionMeta ||
+      resolvedRegionMeta.boundsKey !== activeRegionKey ||
+      !resolvedRegionMeta.boundaryAreas ||
+      resolvedRegionMeta.boundaryAreas.length === 0
+    ) {
+      return undefined
+    }
+    return resolvedRegionMeta.boundaryAreas
+  }, [activeRegionKey, resolvedRegionMeta, selectedRegionBounds])
+
+  const activeCity = useMemo(() => {
+    if (!selectedRegionBounds) return baseCity
+    const customCity = buildCustomRegionCity(baseCity, selectedRegionBounds)
+    if (!activeRegionBoundaries) return customCity
+    return {
+      ...customCity,
+      boundaryAreas: activeRegionBoundaries,
+    }
+  }, [activeRegionBoundaries, baseCity, selectedRegionBounds])
 
   // Display-enriched city for TopSearchBar / Inspector / Top Areas without re-triggering data fetch
   const displayCity = useMemo(() => {
@@ -493,7 +510,7 @@ export default function App() {
     zoneData.buildingFootprints.length > 0 ||
     zoneData.residentialSeedGrid !== null
 
-  const spatialBuildKey = `${activeCity.id}|${cellSizeMeters}|${zoneData.dataOrigin}|${zoneData.fetchedAt ?? ''}|${zoneData.pois.length}|${zoneData.crimeIncidents.length}|${zoneData.registryRiskPoints.length}|${zoneData.landPenaltyAreas.length}|${zoneData.noiseSegments.length}|${zoneData.trafficSegments.length}|${zoneData.buildingFootprints.length}|${zoneData.residentialSeedGrid ? 1 : 0}|${zoneData.buildingDataMode}`
+  const spatialBuildKey = `${activeCity.id}|${activeCity.boundaryAreas?.length ?? 0}|${cellSizeMeters}|${zoneData.dataOrigin}|${zoneData.fetchedAt ?? ''}|${zoneData.pois.length}|${zoneData.crimeIncidents.length}|${zoneData.registryRiskPoints.length}|${zoneData.landPenaltyAreas.length}|${zoneData.noiseSegments.length}|${zoneData.trafficSegments.length}|${zoneData.buildingFootprints.length}|${zoneData.residentialSeedGrid ? 1 : 0}|${zoneData.buildingDataMode}`
 
   const isComputingField = hasSpatialSignals && settledBuildKey !== spatialBuildKey
 
@@ -795,6 +812,7 @@ export default function App() {
           city: place.city,
           state: place.state,
           countryCode: place.countryCode,
+          boundaryAreas: place.boundaryAreas,
         })
       })
       .catch(() => {

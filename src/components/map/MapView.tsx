@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
-import type { Map as LeafletMap } from 'leaflet'
+import type { Map as LeafletMap, Point as LeafletPoint, ZoomAnimEvent } from 'leaflet'
+import type {
+  DataDrivenPropertyValueSpecification,
+  ExpressionSpecification,
+  Map as MapLibreMap,
+  StyleSpecification,
+} from 'maplibre-gl'
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import {
   AttributionControl,
   CircleMarker,
@@ -15,6 +22,7 @@ import {
 } from 'react-leaflet'
 import { cssColorForScore } from '../../domain/colorScale'
 import type {
+  AppLanguage,
   BasemapStyle,
   CityConfig,
   LatLng,
@@ -29,12 +37,17 @@ import type {
 import { MapControls } from './MapControls'
 import { SuitabilityCanvasOverlay } from './SuitabilityCanvasOverlay'
 
+const OPENFREEMAP_ATTRIBUTION =
+  '&copy; <a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>'
 const ESRI_ATTRIBUTION =
   '&copy; <a href="https://www.esri.com/">Esri</a> &copy; <a href="https://www.openstreetmap.org/copyright">OSM</a>'
 const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
 
-/** Keyless Esri World Gray Canvas (base + transparent reference labels above heatmap). */
+const OPENFREEMAP_TILEJSON = 'https://tiles.openfreemap.org/planet'
+const OPENFREEMAP_GLYPHS = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf'
+
+/** Fallback Esri World Gray Canvas (used only if WebGL2/OpenFreeMap is unavailable). */
 const ESRI_GRAY_URLS: Record<ThemeMode, { base: string; labels: string }> = {
   light: {
     base: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
@@ -49,6 +62,274 @@ const ESRI_GRAY_URLS: Record<ThemeMode, { base: string; labels: string }> = {
 }
 
 const OSM_TILE_URL = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png'
+
+type VectorPalette = {
+  land: string
+  water: string
+  park: string
+  aeroway: string
+  runway: string
+  building: string
+  buildingOutline: string
+  path: string
+  roadMinor: string
+  roadMinorCasing: string
+  roadMedium: string
+  roadMediumCasing: string
+  roadMajor: string
+  roadMajorCasing: string
+  motorway: string
+  motorwayCasing: string
+  rail: string
+  boundary: string
+  labelCity: string
+  labelTown: string
+  labelSuburb: string
+  labelRoadMajor: string
+  labelRoadMinor: string
+  labelWater: string
+  labelAirport: string
+  halo: string
+  haloStrong: string
+}
+
+const VECTOR_PALETTES: Record<ThemeMode, VectorPalette> = {
+  dark: {
+    land: '#14171d',
+    water: '#0b0e14',
+    park: '#16201c',
+    aeroway: '#1a1e26',
+    runway: '#272e3a',
+    building: '#191e27',
+    buildingOutline: '#222834',
+    path: '#1f242f',
+    roadMinor: '#262d39',
+    roadMinorCasing: '#151921',
+    roadMedium: '#303948',
+    roadMediumCasing: '#151921',
+    roadMajor: '#3a4457',
+    roadMajorCasing: '#12151c',
+    motorway: '#455068',
+    motorwayCasing: '#101319',
+    rail: '#28303e',
+    boundary: 'rgba(148, 163, 184, 0.22)',
+    labelCity: '#f4f6fa',
+    labelTown: '#ebeff5',
+    labelSuburb: '#e2e8f0',
+    labelRoadMajor: '#dde4ee',
+    labelRoadMinor: '#cbd5e1',
+    labelWater: '#8ea5c4',
+    labelAirport: '#a3b5cc',
+    halo: 'rgba(10, 12, 16, 0.92)',
+    haloStrong: 'rgba(10, 12, 16, 0.96)',
+  },
+  light: {
+    land: '#f2f1ec',
+    water: '#cdd8e2',
+    park: '#e2eae0',
+    aeroway: '#e7e5de',
+    runway: '#d4d2c9',
+    building: '#e8e6de',
+    buildingOutline: '#dcd9d0',
+    path: '#e2e0d8',
+    roadMinor: '#ffffff',
+    roadMinorCasing: '#dfddd5',
+    roadMedium: '#ffffff',
+    roadMediumCasing: '#d2cfc6',
+    roadMajor: '#ffffff',
+    roadMajorCasing: '#c4c1b7',
+    motorway: '#faf8f2',
+    motorwayCasing: '#bab6ab',
+    rail: '#c7c4bb',
+    boundary: 'rgba(71, 85, 105, 0.24)',
+    labelCity: '#11141a',
+    labelTown: '#191e28',
+    labelSuburb: '#222936',
+    labelRoadMajor: '#1f2937',
+    labelRoadMinor: '#374151',
+    labelWater: '#4a6888',
+    labelAirport: '#4b5563',
+    halo: 'rgba(251, 250, 247, 0.94)',
+    haloStrong: 'rgba(252, 251, 248, 0.98)',
+  },
+}
+
+type AnimatedLeafletMap = LeafletMap & {
+  _latLngToNewLayerPoint?: (
+    latlng: L.LatLngExpression,
+    zoom: number,
+    center: ZoomAnimEvent['center'],
+  ) => LeafletPoint
+}
+
+type InternalMapLibreMap = MapLibreMap & {
+  _render?: (paintStartTimeStamp: number) => void
+  style?: unknown
+}
+
+function localizedNameExpression(language: AppLanguage): DataDrivenPropertyValueSpecification<string> {
+  const expr: ExpressionSpecification =
+    language === 'ru'
+      ? ['coalesce', ['get', 'name:ru'], ['get', 'name']]
+      : ['coalesce', ['get', 'name:en'], ['get', 'name:latin'], ['get', 'name']]
+  return expr
+}
+
+type RoadLayerDef = {
+  id: string
+  filter: ExpressionSpecification
+  minzoom: number
+  color: string
+  width: ExpressionSpecification
+}
+
+type PlaceLabelDef = {
+  id: string
+  sourceLayer: string
+  filter?: ExpressionSpecification
+  minzoom: number
+  font: string
+  size: ExpressionSpecification
+  spacing: number
+  color: string
+  halo: string
+  haloWidth: number
+  haloBlur?: number
+  padding?: number
+  maxWidth?: number
+  linePlacement?: boolean
+  symbolSpacing?: number
+}
+
+function makeRoadLayer(def: RoadLayerDef): StyleSpecification['layers'][number] {
+  return {
+    id: def.id,
+    type: 'line',
+    source: 'openmaptiles',
+    'source-layer': 'transportation',
+    filter: def.filter,
+    minzoom: def.minzoom,
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': def.color, 'line-width': def.width },
+  }
+}
+
+function makeSymbolLayer(
+  def: PlaceLabelDef,
+  nameExpr: DataDrivenPropertyValueSpecification<string>,
+): StyleSpecification['layers'][number] {
+  return {
+    id: def.id,
+    type: 'symbol',
+    source: 'openmaptiles',
+    'source-layer': def.sourceLayer,
+    ...(def.filter ? { filter: def.filter } : {}),
+    minzoom: def.minzoom,
+    layout: {
+      ...(def.linePlacement
+        ? {
+            'symbol-placement': 'line' as const,
+            'symbol-spacing': def.symbolSpacing ?? 340,
+            'text-max-angle': 30,
+          }
+        : { 'text-max-width': def.maxWidth ?? 8 }),
+      'text-field': nameExpr,
+      'text-font': [def.font],
+      'text-size': def.size,
+      'text-letter-spacing': def.spacing,
+      'text-padding': def.padding ?? 8,
+    },
+    paint: {
+      'text-color': def.color,
+      'text-halo-color': def.halo,
+      'text-halo-width': def.haloWidth,
+      'text-halo-blur': def.haloBlur ?? 0.5,
+    },
+  }
+}
+
+function buildEditorialVectorBaseStyle(theme: ThemeMode): StyleSpecification {
+  const p = VECTOR_PALETTES[theme]
+  const minorF: ExpressionSpecification = ['==', ['get', 'class'], 'minor']
+  const medF: ExpressionSpecification = ['in', ['get', 'class'], ['literal', ['secondary', 'tertiary']]]
+  const majF: ExpressionSpecification = ['in', ['get', 'class'], ['literal', ['primary', 'trunk']]]
+  const mwF: ExpressionSpecification = ['==', ['get', 'class'], 'motorway']
+
+  const roads: RoadLayerDef[] = [
+    { id: 'road-path', filter: ['in', ['get', 'class'], ['literal', ['path', 'track', 'service']]], minzoom: 13.5, color: p.path, width: ['interpolate', ['linear'], ['zoom'], 13.5, 0.6, 16, 1.8] },
+    { id: 'road-minor-casing', filter: minorF, minzoom: 12, color: p.roadMinorCasing, width: ['interpolate', ['exponential', 1.5], ['zoom'], 12, 1.1, 15, 4.5, 18, 12] },
+    { id: 'road-minor', filter: minorF, minzoom: 11.5, color: p.roadMinor, width: ['interpolate', ['exponential', 1.5], ['zoom'], 11.5, 0.5, 15, 3.2, 18, 10] },
+    { id: 'road-medium-casing', filter: medF, minzoom: 10, color: p.roadMediumCasing, width: ['interpolate', ['exponential', 1.5], ['zoom'], 10, 1.2, 14, 5.2, 18, 15] },
+    { id: 'road-medium', filter: medF, minzoom: 9.5, color: p.roadMedium, width: ['interpolate', ['exponential', 1.5], ['zoom'], 9.5, 0.6, 14, 3.8, 18, 13] },
+    { id: 'road-major-casing', filter: majF, minzoom: 8, color: p.roadMajorCasing, width: ['interpolate', ['exponential', 1.45], ['zoom'], 8, 1.2, 14, 6.8, 18, 18] },
+    { id: 'road-major', filter: majF, minzoom: 8, color: p.roadMajor, width: ['interpolate', ['exponential', 1.45], ['zoom'], 8, 0.8, 14, 5.0, 18, 15] },
+    { id: 'road-motorway-casing', filter: mwF, minzoom: 6, color: p.motorwayCasing, width: ['interpolate', ['exponential', 1.45], ['zoom'], 6, 1.2, 12, 4.4, 16, 13] },
+    { id: 'road-motorway', filter: mwF, minzoom: 6, color: p.motorway, width: ['interpolate', ['exponential', 1.45], ['zoom'], 6, 0.7, 12, 3.0, 16, 10] },
+  ]
+
+  return {
+    version: 8,
+    sources: { openmaptiles: { type: 'vector', url: OPENFREEMAP_TILEJSON } },
+    layers: [
+      { id: 'background', type: 'background', paint: { 'background-color': p.land } },
+      { id: 'landcover-green', type: 'fill', source: 'openmaptiles', 'source-layer': 'landcover', filter: ['in', ['get', 'class'], ['literal', ['wood', 'grass', 'wetland']]], paint: { 'fill-color': p.park, 'fill-opacity': 0.72 } },
+      { id: 'park', type: 'fill', source: 'openmaptiles', 'source-layer': 'park', paint: { 'fill-color': p.park, 'fill-opacity': 0.85 } },
+      { id: 'aeroway-area', type: 'fill', source: 'openmaptiles', 'source-layer': 'aeroway', filter: ['==', ['geometry-type'], 'Polygon'], paint: { 'fill-color': p.aeroway } },
+      { id: 'water', type: 'fill', source: 'openmaptiles', 'source-layer': 'water', paint: { 'fill-color': p.water, 'fill-antialias': true } },
+      { id: 'waterway', type: 'line', source: 'openmaptiles', 'source-layer': 'waterway', paint: { 'line-color': p.water, 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.6, 14, 2.2, 17, 4.5] } },
+      { id: 'aeroway-runway', type: 'line', source: 'openmaptiles', 'source-layer': 'aeroway', filter: ['in', ['get', 'class'], ['literal', ['runway', 'taxiway']]], minzoom: 10, paint: { 'line-color': p.runway, 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 10, 1.5, 14, 7, 17, 18] } },
+      { id: 'building', type: 'fill', source: 'openmaptiles', 'source-layer': 'building', minzoom: 13, paint: { 'fill-color': p.building, 'fill-outline-color': p.buildingOutline, 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 13, 0.25, 14.5, 0.85] } },
+      ...roads.map(makeRoadLayer),
+      { id: 'railway', type: 'line', source: 'openmaptiles', 'source-layer': 'transportation', filter: ['in', ['get', 'class'], ['literal', ['rail', 'transit']]], minzoom: 12.5, paint: { 'line-color': p.rail, 'line-width': ['interpolate', ['linear'], ['zoom'], 12.5, 0.7, 16, 1.6], 'line-dasharray': [3, 3] } },
+      { id: 'boundary-admin', type: 'line', source: 'openmaptiles', 'source-layer': 'boundary', filter: ['all', ['<=', ['get', 'admin_level'], 6], ['!=', ['get', 'maritime'], 1]], paint: { 'line-color': p.boundary, 'line-width': ['interpolate', ['linear'], ['zoom'], 6, 0.6, 12, 1.1], 'line-dasharray': [3, 2] } },
+    ],
+  }
+}
+
+function buildEditorialVectorLabelsStyle(
+  theme: ThemeMode,
+  language: AppLanguage,
+): StyleSpecification {
+  const p = VECTOR_PALETTES[theme]
+  const nameExpr = localizedNameExpression(language)
+
+  const labels: PlaceLabelDef[] = [
+    { id: 'waterway-label', sourceLayer: 'waterway', minzoom: 12, font: 'Noto Sans Italic', size: ['interpolate', ['linear'], ['zoom'], 12, 10.5, 16, 12.5], spacing: 0.06, color: p.labelWater, halo: p.halo, haloWidth: 1.4, linePlacement: true, symbolSpacing: 420 },
+    { id: 'water-name-label', sourceLayer: 'water_name', minzoom: 9, font: 'Noto Sans Italic', size: ['interpolate', ['linear'], ['zoom'], 9, 11, 14, 13.5], spacing: 0.08, color: p.labelWater, halo: p.halo, haloWidth: 1.5, maxWidth: 7 },
+    { id: 'road-label-minor', sourceLayer: 'transportation_name', filter: ['in', ['get', 'class'], ['literal', ['minor', 'service']]], minzoom: 13.5, font: 'Noto Sans Regular', size: ['interpolate', ['linear'], ['zoom'], 13.5, 10.5, 16, 12.5], spacing: 0.04, color: p.labelRoadMinor, halo: p.halo, haloWidth: 1.5, padding: 6, linePlacement: true, symbolSpacing: 320 },
+    { id: 'road-label-major', sourceLayer: 'transportation_name', filter: ['in', ['get', 'class'], ['literal', ['primary', 'secondary', 'tertiary', 'trunk', 'motorway']]], minzoom: 11.5, font: 'Noto Sans Regular', size: ['interpolate', ['linear'], ['zoom'], 11.5, 10.5, 15, 13], spacing: 0.045, color: p.labelRoadMajor, halo: p.haloStrong, haloWidth: 1.6, linePlacement: true, symbolSpacing: 360 },
+    { id: 'aerodrome-label', sourceLayer: 'aerodrome_label', minzoom: 10.5, font: 'Noto Sans Regular', size: ['interpolate', ['linear'], ['zoom'], 10.5, 10.5, 14, 12.5], spacing: 0.04, color: p.labelAirport, halo: p.halo, haloWidth: 1.5, maxWidth: 9 },
+    { id: 'place-neighborhood', sourceLayer: 'place', filter: ['in', ['get', 'class'], ['literal', ['neighbourhood', 'suburb', 'quarter', 'hamlet']]], minzoom: 10, font: 'Noto Sans Regular', size: ['interpolate', ['linear'], ['zoom'], 10, 11, 13, 12.5, 16, 14], spacing: 0.04, color: p.labelSuburb, halo: p.haloStrong, haloWidth: 1.7, haloBlur: 0.55 },
+    { id: 'place-town', sourceLayer: 'place', filter: ['in', ['get', 'class'], ['literal', ['town', 'village']]], minzoom: 8, font: 'Noto Sans Regular', size: ['interpolate', ['linear'], ['zoom'], 8, 11.5, 12, 13, 15, 14.5], spacing: 0.04, color: p.labelTown, halo: p.haloStrong, haloWidth: 1.7, haloBlur: 0.55 },
+    { id: 'place-city', sourceLayer: 'place', filter: ['==', ['get', 'class'], 'city'], minzoom: 4, font: 'Noto Sans Bold', size: ['interpolate', ['linear'], ['zoom'], 6, 12.5, 11, 15, 14, 17], spacing: 0.035, color: p.labelCity, halo: p.haloStrong, haloWidth: 1.9, haloBlur: 0.6, padding: 10 },
+  ]
+
+  return {
+    version: 8,
+    glyphs: OPENFREEMAP_GLYPHS,
+    sources: { openmaptiles: { type: 'vector', url: OPENFREEMAP_TILEJSON } },
+    layers: labels.map((def) => makeSymbolLayer(def, nameExpr)),
+  }
+}
+
+let cachedWebGl2Support: boolean | null = null
+function isWebGl2Supported(): boolean {
+  if (cachedWebGl2Support !== null) {
+    return cachedWebGl2Support
+  }
+  if (typeof document === 'undefined') {
+    cachedWebGl2Support = false
+    return false
+  }
+  try {
+    const testCanvas = document.createElement('canvas')
+    const gl = testCanvas.getContext('webgl2')
+    cachedWebGl2Support = Boolean(gl)
+  } catch {
+    cachedWebGl2Support = false
+  }
+  return cachedWebGl2Support
+}
 
 /** Restrained cartographic category palette for POI dots. */
 const POI_CATEGORY_COLORS: Record<PoiCategory, string> = {
@@ -193,21 +474,314 @@ function createClusterIcon(count: number, accentColor: string): L.DivIcon {
   })
 }
 
-function SplitBasemapLayers({ basemap, theme }: { basemap: BasemapStyle; theme: ThemeMode }) {
-  const currentKey = `${basemap}:${theme}`
-  const [failedKey, setFailedKey] = useState<string | null>(null)
+function createVectorPaneContainer(pane: HTMLElement, width: number, height: number): HTMLDivElement {
+  const container = document.createElement('div')
+  container.className = 'maplibre-gl-pane leaflet-zoom-animated'
+  container.style.position = 'absolute'
+  container.style.top = '0'
+  container.style.left = '0'
+  container.style.width = `${width}px`
+  container.style.height = `${height}px`
+  container.style.pointerEvents = 'none'
+  container.style.transformOrigin = '0 0'
+  pane.append(container)
+  return container
+}
+
+function renderMapLibreSync(mlMap: InternalMapLibreMap | null): void {
+  if (!mlMap || !mlMap.style || typeof mlMap._render !== 'function') {
+    return
+  }
+  try {
+    mlMap._render(performance.now())
+  } catch {
+    // Ignore transient render calls before WebGL style finishes initial setup
+  }
+}
+
+function OpenFreeMapVectorLayers({
+  theme,
+  language,
+  onFatalError,
+}: {
+  theme: ThemeMode
+  language: AppLanguage
+  onFatalError: () => void
+}) {
+  const map = useMap()
+  const baseMapRef = useRef<InternalMapLibreMap | null>(null)
+  const labelsMapRef = useRef<InternalMapLibreMap | null>(null)
+  const themeRef = useRef(theme)
+  const languageRef = useRef(language)
+  const onFatalErrorRef = useRef(onFatalError)
+
+  useEffect(() => {
+    themeRef.current = theme
+    languageRef.current = language
+    onFatalErrorRef.current = onFatalError
+  }, [language, onFatalError, theme])
+
+  // Mount dual MapLibre GL canvases (base in tilePane z=200, top labels in labelsPane z=460)
+  // Staggered after first paint so suitability canvas & point score land with zero contention
+  useEffect(() => {
+    const tilePane = map.getPanes().tilePane
+    if (!tilePane) {
+      return undefined
+    }
+
+    let labelsPane = map.getPane('labelsPane')
+    if (!labelsPane) {
+      labelsPane = map.createPane('labelsPane')
+    }
+    labelsPane.style.zIndex = '460'
+    labelsPane.style.pointerEvents = 'none'
+
+    const initSize = map.getSize()
+    const baseContainer = createVectorPaneContainer(tilePane, initSize.x, initSize.y)
+    const labelsContainer = createVectorPaneContainer(labelsPane, initSize.x, initSize.y)
+
+    let disposed = false
+    let isZoomAnimating = false
+    let drawnZoom = map.getZoom()
+    let drawnTopLeftLatLng = map.layerPointToLatLng(map.containerPointToLayerPoint([0, 0]))
+    let lastSyncKey = ''
+    let baseMap: InternalMapLibreMap | null = null
+    let labelsMap: InternalMapLibreMap | null = null
+    let errorCount = 0
+    let loadedAny = false
+    let startFrameId = 0
+    let startTimerId = 0
+    let labelsFrameId = 0
+
+    const syncAtRest = (force: boolean, flushSync: boolean) => {
+      if (disposed || isZoomAnimating) {
+        return
+      }
+      const topLeft = map.containerPointToLayerPoint([0, 0])
+      const zoom = map.getZoom()
+      const center = map.getCenter()
+      const syncKey = `${zoom.toFixed(5)}:${center.lat.toFixed(7)}:${center.lng.toFixed(7)}:${topLeft.x}:${topLeft.y}`
+      if (!force && syncKey === lastSyncKey) {
+        return
+      }
+      lastSyncKey = syncKey
+      drawnZoom = zoom
+      drawnTopLeftLatLng = map.layerPointToLatLng(topLeft)
+
+      L.DomUtil.setTransform(baseContainer, topLeft, 1)
+      L.DomUtil.setTransform(labelsContainer, topLeft, 1)
+
+      const mlZoom = Math.max(0, zoom - 1)
+      const cam = { center: [center.lng, center.lat] as [number, number], zoom: mlZoom }
+      baseMap?.jumpTo(cam)
+      labelsMap?.jumpTo(cam)
+      if (flushSync) {
+        renderMapLibreSync(baseMap)
+        renderMapLibreSync(labelsMap)
+      }
+    }
+
+    // During flyTo zoom-in where the current canvas still covers 100% of the viewport,
+    // use pure 0ms GPU CSS transform lockstep (zero WebGL stalls during animation!).
+    // Otherwise (pan or zoom-out past edges), re-anchor & let MapLibre repaint cleanly on rAF.
+    const handleMoveOrZoom = () => {
+      if (disposed || isZoomAnimating) {
+        return
+      }
+      const currentZoom = map.getZoom()
+      const scale = map.getZoomScale(currentZoom, drawnZoom)
+
+      if (scale > 1.001) {
+        const size = map.getSize()
+        const pos = map.project(drawnTopLeftLatLng, currentZoom).subtract(map.getPixelOrigin())
+        const topLeftContainer = map.layerPointToContainerPoint(pos)
+        const coversViewport =
+          topLeftContainer.x <= 2 &&
+          topLeftContainer.y <= 2 &&
+          topLeftContainer.x + size.x * scale >= size.x - 2 &&
+          topLeftContainer.y + size.y * scale >= size.y - 2
+
+        if (coversViewport) {
+          lastSyncKey = ''
+          L.DomUtil.setTransform(baseContainer, pos, scale)
+          L.DomUtil.setTransform(labelsContainer, pos, scale)
+          return
+        }
+      }
+
+      syncAtRest(false, false)
+    }
+
+    const handleZoomAnimation = (event: ZoomAnimEvent) => {
+      const animatedMap = map as AnimatedLeafletMap
+      if (typeof animatedMap._latLngToNewLayerPoint !== 'function') {
+        return
+      }
+      isZoomAnimating = true
+      lastSyncKey = ''
+      const scale = map.getZoomScale(event.zoom, drawnZoom)
+      const pos = animatedMap._latLngToNewLayerPoint(drawnTopLeftLatLng, event.zoom, event.center)
+      L.DomUtil.setTransform(baseContainer, pos, scale)
+      L.DomUtil.setTransform(labelsContainer, pos, scale)
+    }
+
+    const handleSettled = () => {
+      isZoomAnimating = false
+      syncAtRest(true, true)
+    }
+
+    const handleResize = () => {
+      const nextSize = map.getSize()
+      baseContainer.style.width = `${nextSize.x}px`
+      baseContainer.style.height = `${nextSize.y}px`
+      labelsContainer.style.width = `${nextSize.x}px`
+      labelsContainer.style.height = `${nextSize.y}px`
+      baseMap?.resize()
+      labelsMap?.resize()
+      isZoomAnimating = false
+      syncAtRest(true, true)
+    }
+
+    map.attributionControl?.addAttribution(OPENFREEMAP_ATTRIBUTION)
+    map.on('move zoom', handleMoveOrZoom)
+    map.on('zoomanim', handleZoomAnimation)
+    map.on('moveend zoomend viewreset', handleSettled)
+    map.on('resize', handleResize)
+
+    const initVectorMaps = () => {
+      void import('maplibre-gl')
+        .then((ml) => {
+          if (disposed) {
+            return
+          }
+          const resolvedWorkerUrl = new URL(maplibreWorkerUrl, window.location.href).href
+          ml.setWorkerUrl(resolvedWorkerUrl)
+          ml.setWorkerCount(1)
+
+          const makeSharedOptions = (maxTileCacheSize: number) => {
+            const center = map.getCenter()
+            const startZoom = Math.max(0, map.getZoom() - 1)
+            return {
+              center: [center.lng, center.lat] as [number, number],
+              zoom: startZoom,
+              interactive: false,
+              attributionControl: false as const,
+              trackResize: false,
+              fadeDuration: 0,
+              maxTileCacheSize,
+              pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+              canvasContextAttributes: {
+                antialias: false,
+                preserveDrawingBuffer: false,
+                alpha: true,
+              },
+            }
+          }
+
+          const handleVectorError = () => {
+            errorCount += 1
+            if (!loadedAny && errorCount >= 4) {
+              onFatalErrorRef.current()
+            }
+          }
+
+          baseMap = new ml.Map({
+            ...makeSharedOptions(24),
+            container: baseContainer,
+            style: buildEditorialVectorBaseStyle(themeRef.current),
+          }) as InternalMapLibreMap
+
+          baseMap.on('load', () => {
+            loadedAny = true
+          })
+          baseMap.on('error', handleVectorError)
+          baseMapRef.current = baseMap
+          syncAtRest(true, false)
+
+          // Stagger labels WebGL2 context creation to the next frame to avoid dual-shader jank
+          labelsFrameId = window.requestAnimationFrame(() => {
+            labelsFrameId = 0
+            if (disposed) {
+              return
+            }
+            labelsMap = new ml.Map({
+              ...makeSharedOptions(16),
+              container: labelsContainer,
+              style: buildEditorialVectorLabelsStyle(themeRef.current, languageRef.current),
+            }) as InternalMapLibreMap
+
+            labelsMap.on('error', handleVectorError)
+            labelsMapRef.current = labelsMap
+            syncAtRest(true, false)
+          })
+        })
+        .catch(() => {
+          if (!disposed) {
+            onFatalErrorRef.current()
+          }
+        })
+    }
+
+    // Defer MapLibre boot past the first UI/heatmap paint frame so cold start stays snappy
+    startFrameId = window.requestAnimationFrame(() => {
+      startFrameId = 0
+      startTimerId = window.setTimeout(() => {
+        startTimerId = 0
+        if (!disposed) {
+          initVectorMaps()
+        }
+      }, 0)
+    })
+
+    return () => {
+      disposed = true
+      if (startFrameId) window.cancelAnimationFrame(startFrameId)
+      if (startTimerId) window.clearTimeout(startTimerId)
+      if (labelsFrameId) window.cancelAnimationFrame(labelsFrameId)
+      map.off('move zoom', handleMoveOrZoom)
+      map.off('zoomanim', handleZoomAnimation)
+      map.off('moveend zoomend viewreset', handleSettled)
+      map.off('resize', handleResize)
+      map.attributionControl?.removeAttribution(OPENFREEMAP_ATTRIBUTION)
+      baseMapRef.current = null
+      labelsMapRef.current = null
+      baseMap?.remove()
+      labelsMap?.remove()
+      baseContainer.remove()
+      labelsContainer.remove()
+    }
+  }, [map])
+
+  // Update base style ONLY when theme changes (not on EN/RU language toggle!)
+  useEffect(() => {
+    baseMapRef.current?.setStyle(buildEditorialVectorBaseStyle(theme))
+  }, [theme])
+
+  // Update labels style in-place on theme or language change (zero WebGL context churn)
+  useEffect(() => {
+    labelsMapRef.current?.setStyle(buildEditorialVectorLabelsStyle(theme, language))
+  }, [language, theme])
+
+  return null
+}
+
+function EsriFallbackLayers({
+  theme,
+  onFallbackToOsm,
+}: {
+  theme: ThemeMode
+  onFallbackToOsm: () => void
+}) {
   const errorCountRef = useRef(0)
   const loadedAnyRef = useRef(false)
 
   useEffect(() => {
     errorCountRef.current = 0
     loadedAnyRef.current = false
-  }, [currentKey])
+  }, [theme])
 
-  const useEsriGray = basemap === 'clean' && failedKey !== currentKey
   const esri = ESRI_GRAY_URLS[theme]
-
-  const esriEventHandlers = useMemo(
+  const handlers = useMemo(
     () => ({
       tileload: () => {
         loadedAnyRef.current = true
@@ -216,29 +790,18 @@ function SplitBasemapLayers({ basemap, theme }: { basemap: BasemapStyle; theme: 
       tileerror: () => {
         errorCountRef.current += 1
         if (!loadedAnyRef.current && errorCountRef.current >= 4) {
-          setFailedKey(currentKey)
+          onFallbackToOsm()
         }
       },
     }),
-    [currentKey],
+    [onFallbackToOsm],
   )
-
-  if (!useEsriGray) {
-    return (
-      <TileLayer
-        attribution={OSM_ATTRIBUTION}
-        key={`osm-base-${theme}`}
-        maxZoom={19}
-        url={OSM_TILE_URL}
-      />
-    )
-  }
 
   return (
     <>
       <TileLayer
         attribution={ESRI_ATTRIBUTION}
-        eventHandlers={esriEventHandlers}
+        eventHandlers={handlers}
         key={`esri-base-${theme}`}
         maxNativeZoom={16}
         maxZoom={19}
@@ -255,6 +818,51 @@ function SplitBasemapLayers({ basemap, theme }: { basemap: BasemapStyle; theme: 
       </Pane>
     </>
   )
+}
+
+function SplitBasemapLayers({
+  basemap,
+  theme,
+  language,
+}: {
+  basemap: BasemapStyle
+  theme: ThemeMode
+  language: AppLanguage
+}) {
+  const [vectorFailed, setVectorFailed] = useState(() => !isWebGl2Supported())
+  const [esriFailedKey, setEsriFailedKey] = useState<string | null>(null)
+  const currentKey = `${basemap}:${theme}`
+
+  const handleVectorError = useCallback(() => {
+    setVectorFailed(true)
+  }, [])
+
+  const handleEsriFallback = useCallback(() => {
+    setEsriFailedKey(currentKey)
+  }, [currentKey])
+
+  if (basemap === 'osm' || esriFailedKey === currentKey) {
+    return (
+      <TileLayer
+        attribution={OSM_ATTRIBUTION}
+        key={`osm-base-${theme}`}
+        maxZoom={19}
+        url={OSM_TILE_URL}
+      />
+    )
+  }
+
+  if (!vectorFailed) {
+    return (
+      <OpenFreeMapVectorLayers
+        language={language}
+        onFatalError={handleVectorError}
+        theme={theme}
+      />
+    )
+  }
+
+  return <EsriFallbackLayers onFallbackToOsm={handleEsriFallback} theme={theme} />
 }
 
 function MapInstanceController({
@@ -948,12 +1556,10 @@ export function MapView({
     [selectedPinColor, theme],
   )
 
-  // Only frame custom drawn regions — never wrap preset cities in a rectangular box
-  const activeRegionFrameBounds =
-    draftRegionBounds ?? selectedRegionBounds ?? (city.isCustomSelection ? city.bounds : null)
-
+  // Show a soft translucent drag preview ONLY while actively drawing; zero permanent box after release
   const hasCustomRegion = Boolean(selectedRegionBounds || city.isCustomSelection)
-  const frameStrokeColor = theme === 'dark' ? '#f2f2f2' : '#161616'
+  const draftStrokeColor = theme === 'dark' ? '#e2e8f0' : '#1e293b'
+  const draftFillColor = theme === 'dark' ? '#94a3b8' : '#334155'
 
   const initialTargetBounds = getFitBoundsTarget(city, isMobile)
 
@@ -983,7 +1589,7 @@ export function MapView({
         zoomControl={false}
         zoomSnap={0.25}
       >
-        <SplitBasemapLayers basemap={basemap} theme={theme} />
+        <SplitBasemapLayers basemap={basemap} language={language} theme={theme} />
         <AttributionControl position="bottomright" prefix={false} />
 
         <MapInstanceController
@@ -1011,20 +1617,20 @@ export function MapView({
           visible={showOverlay}
         />
 
-        {activeRegionFrameBounds ? (
+        {draftRegionBounds ? (
           <Rectangle
             bounds={[
-              [activeRegionFrameBounds.south, activeRegionFrameBounds.west],
-              [activeRegionFrameBounds.north, activeRegionFrameBounds.east],
+              [draftRegionBounds.south, draftRegionBounds.west],
+              [draftRegionBounds.north, draftRegionBounds.east],
             ]}
             interactive={false}
             pathOptions={{
-              color: frameStrokeColor,
-              dashArray: '6 5',
-              fillColor: frameStrokeColor,
-              fillOpacity: draftRegionBounds ? 0.08 : 0.025,
-              opacity: 0.78,
-              weight: 1.75,
+              color: draftStrokeColor,
+              dashArray: '4 4',
+              fillColor: draftFillColor,
+              fillOpacity: 0.08,
+              opacity: 0.65,
+              weight: 1.5,
             }}
           />
         ) : null}

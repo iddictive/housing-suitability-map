@@ -6,9 +6,11 @@ import {
 } from './config'
 import { boundsCachePart, cachedRequest } from './apiCache'
 import {
+  boundsAreaDegSq,
   boundsContainPoint,
   boundsIntersect,
   centerForBounds,
+  computePointsBbox,
   genericCityCheckpoints,
   limitBoundsAroundCenter,
   simplifyPolygonRingMeters,
@@ -792,61 +794,196 @@ export async function searchLocationQuery(
 
 type NominatimReverseResponse = {
   display_name?: string
+  addresstype?: string
+  type?: string
   address?: Record<string, string | undefined>
+  geojson?: {
+    type?: string
+    coordinates?: unknown
+  }
+}
+
+export type ReverseGeocodeResult = {
+  city: string
+  state: string
+  countryCode: CountryCode
+  boundaryAreas?: PolygonArea[]
+}
+
+const intersectBoundsPair = (a: MapBounds, b: MapBounds): MapBounds | null => {
+  const south = Math.max(a.south, b.south)
+  const west = Math.max(a.west, b.west)
+  const north = Math.min(a.north, b.north)
+  const east = Math.min(a.east, b.east)
+  return south < north && west < east ? { south, west, north, east } : null
+}
+
+const combinedPolygonBounds = (areas: PolygonArea[]): MapBounds | null => {
+  let south = Number.POSITIVE_INFINITY
+  let west = Number.POSITIVE_INFINITY
+  let north = Number.NEGATIVE_INFINITY
+  let east = Number.NEGATIVE_INFINITY
+
+  for (const area of areas) {
+    const bbox = area.bbox ?? computePointsBbox(area.points)
+    if (!bbox) continue
+    if (bbox.south < south) south = bbox.south
+    if (bbox.north > north) north = bbox.north
+    if (bbox.west < west) west = bbox.west
+    if (bbox.east > east) east = bbox.east
+  }
+
+  return Number.isFinite(south) && Number.isFinite(west)
+    ? { south, west, north, east }
+    : null
+}
+
+/**
+ * Validates that candidate OSM municipal/neighborhood boundary polygons match the drawn
+ * region's scale (covers >= 25% of drawn bounds and is municipal/neighborhood scale, not
+ * an entire state or vast rural county).
+ */
+const filterMatchingBoundaryAreas = (
+  areas: PolygonArea[],
+  drawnBounds: MapBounds,
+): PolygonArea[] | undefined => {
+  if (areas.length === 0) return undefined
+  const polyBbox = combinedPolygonBounds(areas)
+  if (!polyBbox) return undefined
+
+  const latSpan = polyBbox.north - polyBbox.south
+  const lngSpan = polyBbox.east - polyBbox.west
+  if (latSpan <= 0 || lngSpan <= 0 || latSpan > 0.45 || lngSpan > 0.55) {
+    return undefined
+  }
+
+  const inter = intersectBoundsPair(polyBbox, drawnBounds)
+  if (!inter) return undefined
+
+  const drawnArea = boundsAreaDegSq(drawnBounds)
+  const interArea = boundsAreaDegSq(inter)
+  if (drawnArea <= 0 || interArea / drawnArea < 0.25) {
+    return undefined
+  }
+
+  return areas
+}
+
+const fetchMunicipalBoundaryAreas = async (
+  city: string,
+  state: string,
+  countryCode: CountryCode,
+  bounds: MapBounds,
+  signal?: AbortSignal,
+): Promise<PolygonArea[] | undefined> => {
+  try {
+    const query =
+      countryCode === 'us' && state
+        ? `${city}, ${state}, USA`
+        : countryCode === 'ru'
+          ? `${city}, Russia`
+          : city
+    const params = new URLSearchParams({
+      format: 'jsonv2',
+      limit: '3',
+      addressdetails: '1',
+      polygon_geojson: '1',
+      q: query,
+    })
+    if (countryCode !== 'global') {
+      params.set('countrycodes', countryCode)
+    }
+
+    const response = await fetch(
+      `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+      {
+        headers: { Accept: 'application/json' },
+        signal,
+      },
+    )
+    if (!response.ok) return undefined
+
+    const places = (await response.json()) as NominatimPlace[]
+    for (const place of places) {
+      if (!place.geojson) continue
+      const parsed = cityBoundaryAreasFromGeoJson(place.geojson, bounds)
+      const valid = filterMatchingBoundaryAreas(parsed, bounds)
+      if (valid) return valid
+    }
+  } catch (error) {
+    if (signal?.aborted) {
+      throw error
+    }
+  }
+
+  return undefined
 }
 
 export async function reverseGeocodeBounds(
   bounds: MapBounds,
   signal?: AbortSignal,
-): Promise<{ city: string; state: string; countryCode: CountryCode } | null> {
+): Promise<ReverseGeocodeResult | null> {
   const center = centerForBounds(bounds)
-  const cacheKey = `revgeo-v1:${center.lat.toFixed(3)},${center.lng.toFixed(3)}`
+  const cacheKey = `revgeo-v2:${center.lat.toFixed(3)},${center.lng.toFixed(3)}:${(bounds.north - bounds.south).toFixed(2)}`
 
-  return cachedRequest<{ city: string; state: string; countryCode: CountryCode } | null>(
-    cacheKey,
-    async () => {
-      // 1. Primary: Nominatim reverse geocode
-      try {
-        const params = new URLSearchParams({
-          format: 'jsonv2',
-          lat: center.lat.toFixed(5),
-          lon: center.lng.toFixed(5),
-          zoom: '12',
-          addressdetails: '1',
-        })
-        const response = await fetch(
-          `https://nominatim.openstreetmap.org/reverse?${params.toString()}`,
-          {
-            headers: { Accept: 'application/json' },
-            signal,
-          },
-        )
+  return cachedRequest<ReverseGeocodeResult | null>(cacheKey, async () => {
+    let resolved: ReverseGeocodeResult | null = null
 
-        if (response.ok) {
-          const data = (await response.json()) as NominatimReverseResponse
-          const addr = data.address
-          if (addr) {
-            const locality =
-              addr.city ||
-              addr.town ||
-              addr.village ||
-              addr.municipality ||
-              addr.borough ||
-              addr.suburb ||
-              addr.county
-            if (locality) {
-              const { countryCode, state } = resolveRegionFromAddress(addr)
-              return { city: locality, state, countryCode }
+    // 1. Primary: Nominatim reverse geocode with polygon_geojson=1
+    try {
+      const params = new URLSearchParams({
+        format: 'jsonv2',
+        lat: center.lat.toFixed(5),
+        lon: center.lng.toFixed(5),
+        zoom: '12',
+        addressdetails: '1',
+        polygon_geojson: '1',
+      })
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?${params.toString()}`,
+        {
+          headers: { Accept: 'application/json' },
+          signal,
+        },
+      )
+
+      if (response.ok) {
+        const data = (await response.json()) as NominatimReverseResponse
+        const addr = data.address
+        if (addr) {
+          const locality =
+            addr.city ||
+            addr.town ||
+            addr.village ||
+            addr.municipality ||
+            addr.borough ||
+            addr.suburb ||
+            addr.county
+          if (locality) {
+            const { countryCode, state } = resolveRegionFromAddress(addr)
+            const directAreas = data.geojson
+              ? filterMatchingBoundaryAreas(
+                  cityBoundaryAreasFromGeoJson(data.geojson, bounds),
+                  bounds,
+                )
+              : undefined
+            resolved = {
+              city: locality,
+              state,
+              countryCode,
+              ...(directAreas ? { boundaryAreas: directAreas } : {}),
             }
           }
         }
-      } catch (error) {
-        if (signal?.aborted) {
-          throw error
-        }
       }
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error
+      }
+    }
 
-      // 2. Fallback: Photon reverse geocode
+    // 2. Fallback: Photon reverse geocode
+    if (!resolved) {
       try {
         const params = new URLSearchParams({
           lat: center.lat.toFixed(5),
@@ -867,7 +1004,7 @@ export async function reverseGeocodeBounds(
                 state: props.state,
                 country_code: props.countrycode?.toLowerCase(),
               })
-              return { city: locality, state, countryCode }
+              resolved = { city: locality, state, countryCode }
             }
           }
         }
@@ -876,10 +1013,41 @@ export async function reverseGeocodeBounds(
           throw error
         }
       }
+    }
 
+    if (!resolved) {
       return null
-    },
-  )
+    }
+
+    // 3. If reverse call didn't return a municipal polygon, check preset municipal polygons first,
+    // then fetch simplified OSM polygon for the resolved city
+    if (!resolved.boundaryAreas) {
+      const presetMatch = CITY_OPTIONS.find(
+        (c) =>
+          c.boundaryAreas &&
+          c.boundaryAreas.length > 0 &&
+          c.city.toLowerCase() === resolved!.city.toLowerCase() &&
+          (!resolved!.state || c.state.toLowerCase() === resolved!.state.toLowerCase()),
+      )
+      const presetAreas = presetMatch?.boundaryAreas
+        ? filterMatchingBoundaryAreas(presetMatch.boundaryAreas, bounds)
+        : undefined
+      const boundaryAreas =
+        presetAreas ??
+        (await fetchMunicipalBoundaryAreas(
+          resolved.city,
+          resolved.state,
+          resolved.countryCode,
+          bounds,
+          signal,
+        ))
+      if (boundaryAreas) {
+        resolved = { ...resolved, boundaryAreas }
+      }
+    }
+
+    return resolved
+  })
 }
 
 export function buildCustomRegionCity(baseCity: CityConfig, bounds: MapBounds): CityConfig {

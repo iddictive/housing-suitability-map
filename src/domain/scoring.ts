@@ -1075,8 +1075,40 @@ const stampBuildingsWithEdt = (
   }
 }
 
+/**
+ * Deterministic multi-harmonic curved contour fade (seeded solely from `bounds`,
+ * zero Math.random). Guarantees alpha === 0 on 100% of straight box edges and corners
+ * while keeping the urban core vivid with a generous 16-18% curved smoothstep dissolve.
+ */
+const makeOrganicContourFade = (bounds: MapBounds, widthMeters: number, heightMeters: number) => {
+  const halfW = Math.max(1, widthMeters * 0.5)
+  const halfH = Math.max(1, heightMeters * 0.5)
+  const seed1 = ((bounds.south * 137.3 + bounds.west * 89.7) % (Math.PI * 2))
+  const seed2 = ((bounds.north * 193.1 + bounds.east * 53.9) % (Math.PI * 2))
+  const seed3 = ((bounds.south * 61.7 - bounds.east * 113.3) % (Math.PI * 2))
+
+  return (x: number, y: number): number => {
+    const u = (x - halfW) / halfW
+    const v = (y - halfH) / halfH
+    const au = Math.abs(u)
+    const av = Math.abs(v)
+    // Smooth rounded superellipse (p = 2.6) eliminates 90-degree rectangular corners
+    const rSuper = Math.pow(Math.pow(au, 2.6) + Math.pow(av, 2.6), 1 / 2.6)
+    const theta = Math.atan2(v, u)
+    // Gentle deterministic topographic curvature (max amplitude 0.062)
+    const wobble =
+      0.03 * Math.sin(2 * theta + seed1) +
+      0.02 * Math.cos(3 * theta + seed2) +
+      0.012 * Math.sin(5 * theta + seed3)
+    const rOrganic = rSuper + wobble
+    // Vanishes strictly by rOrganic >= 0.92 (guaranteeing 0.0 on all 4 box edges since rSuper=1 -> rOrganic>=0.938)
+    return 1 - smoothstep(0.68, 0.92, rOrganic)
+  }
+}
+
 const computeCoverageMask = (
   city: CityConfig,
+  bounds: MapBounds,
   cols: number,
   rows: number,
   cellSizeMeters: number,
@@ -1085,6 +1117,7 @@ const computeCoverageMask = (
   hasBoundaryAreas: boolean,
   hasLandEvidence: boolean,
   hasResidentialEvidence: boolean,
+  hasBuildingFootprintEvidence: boolean,
   waterMaskByCell: Uint8Array,
   roadMaskByCell: Uint8Array,
   noGoMaskByCell: Uint8Array,
@@ -1100,8 +1133,10 @@ const computeCoverageMask = (
   for (let i = 0; i < cellCount; i += 1) {
     const included =
       !shouldRequireLandInclusion ||
-      Boolean(overlayInclusionMaskByCell[i]) ||
-      (hasResidentialEvidence && Boolean(residentialCandidateMaskByCell[i]))
+      (city.isCustomSelection && hasBuildingFootprintEvidence && hasResidentialEvidence
+        ? Boolean(residentialCandidateMaskByCell[i])
+        : Boolean(overlayInclusionMaskByCell[i]) ||
+          (hasResidentialEvidence && Boolean(residentialCandidateMaskByCell[i])))
     if (
       cityBoundaryMaskByCell[i] &&
       included &&
@@ -1115,33 +1150,16 @@ const computeCoverageMask = (
   }
 
   // Gentle spatial feathering of habitable eligibility so 100m cell edges dissolve smoothly
-  const smoothedElig = separableGaussianBlur(rawEligible, cols, rows, 2, 0.9)
+  const smoothedElig = separableGaussianBlur(rawEligible, cols, rows, 2, 0.95)
   const coverageMask = new Float32Array(cellCount)
-
-  if (city.isCustomSelection) {
-    // Crisp bounds for user-drawn custom selection boxes
-    for (let i = 0; i < cellCount; i += 1) {
-      if (
-        waterMaskByCell[i] ||
-        roadMaskByCell[i] ||
-        noGoMaskByCell[i] ||
-        overlayExclusionMaskByCell[i]
-      ) {
-        coverageMask[i] = 0
-      } else if (rawEligible[i] > 0) {
-        coverageMask[i] = clamp(smoothedElig[i] * 1.2, 0.35, 1)
-      } else {
-        coverageMask[i] = clamp(smoothedElig[i] * 0.55, 0, 0.55)
-      }
-    }
-    return coverageMask
-  }
-
   const halfCell = cellSizeMeters * 0.5
   const minSpan = Math.min(widthMeters, heightMeters)
+  const organicFadeAt = makeOrganicContourFade(bounds, widthMeters, heightMeters)
 
   if (hasBoundaryAreas) {
-    // Feather non-water municipal boundaries & outer dataset bbox edges while keeping waterfront coastlines crisp
+    // Feather non-water municipal boundaries smoothly while keeping waterfront coastlines crisp.
+    // For custom drawn regions, also multiply by curved organicContourFade so any open box side
+    // never renders as a straight horizontal/vertical cut line.
     const outsideLandMask = new Uint8Array(cellCount)
     for (let row = 0; row < rows; row += 1) {
       const rowOffset = row * cols
@@ -1159,7 +1177,7 @@ const computeCoverageMask = (
     }
 
     const distSqOutsideLand = computeSquaredDistanceTransform(outsideLandMask, cols, rows)
-    const boundaryFeatherMeters = clamp(minSpan * 0.04, 220, 480)
+    const boundaryFeatherMeters = clamp(minSpan * (city.isCustomSelection ? 0.065 : 0.04), 220, 560)
     const bboxFeatherMeters = clamp(minSpan * 0.045, 240, 560)
 
     for (let row = 0; row < rows; row += 1) {
@@ -1181,11 +1199,12 @@ const computeCoverageMask = (
         }
 
         const x = col * cellSizeMeters + halfCell
-        const distBbox = Math.min(Math.min(x, widthMeters - x), distY)
         const distOutsideLand = Math.sqrt(distSqOutsideLand[i]) * cellSizeMeters
         const boundaryFade = smoothstep(0, boundaryFeatherMeters, distOutsideLand)
-        const bboxFade = smoothstep(0, bboxFeatherMeters, distBbox)
-        const edgeFade = Math.min(boundaryFade, bboxFade)
+        const outerFade = city.isCustomSelection
+          ? organicFadeAt(x, y)
+          : smoothstep(0, bboxFeatherMeters, Math.min(Math.min(x, widthMeters - x), distY))
+        const edgeFade = Math.min(boundaryFade, outerFade)
         const baseAlpha =
           rawEligible[i] > 0
             ? clamp(smoothedElig[i] * 1.18, 0.25, 1)
@@ -1197,14 +1216,10 @@ const computeCoverageMask = (
     return coverageMask
   }
 
-  // No municipal boundary polygon (e.g. Moscow, Saint Petersburg, ZIP area):
-  // Organic squircle (L4) edge fade dissolves outer borders smoothly without square corners
-  const halfW = Math.max(1, widthMeters * 0.5)
-  const halfH = Math.max(1, heightMeters * 0.5)
-
+  // Custom drawn areas without municipal boundaries & preset cities without polygons:
+  // Curved organic superellipse + multi-harmonic contour dissolve (zero straight box edges)
   for (let row = 0; row < rows; row += 1) {
-    const ny = Math.abs((row * cellSizeMeters + halfCell - halfH) / halfH)
-    const ny4 = ny * ny * ny * ny
+    const y = row * cellSizeMeters + halfCell
     const rowOffset = row * cols
 
     for (let col = 0; col < cols; col += 1) {
@@ -1219,13 +1234,12 @@ const computeCoverageMask = (
         continue
       }
 
-      const nx = Math.abs((col * cellSizeMeters + halfCell - halfW) / halfW)
-      const r4 = Math.pow(nx * nx * nx * nx + ny4, 0.25)
-      const edgeFade = 1 - smoothstep(0.76, 0.99, r4)
+      const x = col * cellSizeMeters + halfCell
+      const edgeFade = organicFadeAt(x, y)
       const baseAlpha =
         rawEligible[i] > 0
           ? clamp(smoothedElig[i] * 1.18, 0.25, 1)
-          : clamp(smoothedElig[i] * 0.6, 0, 0.5)
+          : clamp(smoothedElig[i] * 0.55, 0, 0.48)
       coverageMask[i] = clamp(baseAlpha * edgeFade, 0, 1)
     }
   }
@@ -1349,6 +1363,7 @@ export class ScoringEngine {
 
   private noiseSegmentCount = 0
   private trafficSegmentCount = 0
+  private hasHabitableLandInclusion = false
 
   private lastMinScore = 0
   private lastMaxScore = 1
@@ -1439,8 +1454,8 @@ export class ScoringEngine {
       registry: new Float32Array(cellCount),
     }
 
-    // 1. Municipal boundary areas (ignored when user draws custom box)
-    const activeBoundaryAreas = !city.isCustomSelection ? (city.boundaryAreas ?? []) : []
+    // 1. Municipal / neighborhood boundary areas (applied to both presets and reverse-geocoded custom areas)
+    const activeBoundaryAreas = city.boundaryAreas ?? []
     this.boundaryAreasProjected = activeBoundaryAreas
       .filter((area) => area.points.length >= 3)
       .map((area) => {
@@ -1451,18 +1466,29 @@ export class ScoringEngine {
 
     if (this.boundaryAreasProjected.length > 0) {
       cityBoundaryMaskByCell.fill(0)
+      let boundaryCellCount = 0
       for (let i = 0; i < this.boundaryAreasProjected.length; i += 1) {
         const area = this.boundaryAreasProjected[i]
         rasterizePolygonScanline(area.points, area.holes, cols, rows, cellSizeMeters, (rowOffset, s, e) => {
           for (let c = s; c <= e; c += 1) {
-            cityBoundaryMaskByCell[rowOffset + c] = 1
+            if (!cityBoundaryMaskByCell[rowOffset + c]) {
+              cityBoundaryMaskByCell[rowOffset + c] = 1
+              boundaryCellCount += 1
+            }
           }
         })
       }
-      for (let i = 0; i < cellCount; i += 1) {
-        if (!cityBoundaryMaskByCell[i]) {
-          overlayExclusionMaskByCell[i] = 1
-          landScoreCapByCell[i] = 0
+
+      // Guard: if an attached custom boundary covers < 12% of drawn bounds, fall back to organic contour
+      if (city.isCustomSelection && boundaryCellCount < Math.floor(cellCount * 0.12)) {
+        this.boundaryAreasProjected = []
+        cityBoundaryMaskByCell.fill(1)
+      } else {
+        for (let i = 0; i < cellCount; i += 1) {
+          if (!cityBoundaryMaskByCell[i]) {
+            overlayExclusionMaskByCell[i] = 1
+            landScoreCapByCell[i] = 0
+          }
         }
       }
     } else {
@@ -1971,34 +1997,72 @@ export class ScoringEngine {
       }
     }
 
+    // Stamp urban POIs (groceries, transit, nightlife, point parks) as organic land-proxy seeds
+    // so partial Overpass failures (missing roads/buildings) still illuminate real town cores.
+    const proxyPoiCategories: PoiCategory[] = ['groceries', 'transit', 'noise', 'parks']
+    for (let c = 0; c < proxyPoiCategories.length; c += 1) {
+      const cat = proxyPoiCategories[c]
+      const list = poisByCategory[cat]
+      for (let i = 0; i < list.length; i += 1) {
+        const poi = list[i]
+        if (cat === 'parks' && poi.points && poi.points.length >= 3) continue
+        const pt = project(poi)
+        const pCol = Math.floor(pt.x / cellSizeMeters)
+        const pRow = Math.floor(pt.y / cellSizeMeters)
+        if (pCol >= 0 && pCol < cols && pRow >= 0 && pRow < rows) {
+          landProxySeedMaskByCell[pRow * cols + pCol] = 1
+        }
+      }
+    }
+
     let residentialCandidateCellCount = 0
-    let includedCellCount = 0
+    let nonExcludedIncludedCount = 0
     for (let i = 0; i < cellCount; i += 1) {
       if (residentialCandidateMaskByCell[i]) residentialCandidateCellCount += 1
-      if (overlayInclusionMaskByCell[i]) includedCellCount += 1
+      if (
+        overlayInclusionMaskByCell[i] &&
+        cityBoundaryMaskByCell[i] &&
+        !waterMaskByCell[i] &&
+        !roadMaskByCell[i] &&
+        !noGoMaskByCell[i] &&
+        !overlayExclusionMaskByCell[i] &&
+        landScoreCapByCell[i] > 0
+      ) {
+        nonExcludedIncludedCount += 1
+      }
     }
 
     const residentialEvidenceThreshold = Math.max(20, Math.floor(cellCount * 0.005))
     const hasResidentialEvidence = residentialCandidateCellCount >= residentialEvidenceThreshold
+    const minHabitableInclusionCells = Math.max(20, Math.floor(cellCount * 0.02))
 
-    // 2-pass EDT land proxy dilation when inclusion coverage is still sparse (e.g. partial OSM city)
-    if (includedCellCount < Math.floor(cellCount * 0.35)) {
+    // 2-pass EDT land proxy dilation when non-excluded inclusion coverage is sparse
+    if (nonExcludedIncludedCount < Math.floor(cellCount * 0.35)) {
       const proxyDistSq = computeSquaredDistanceTransform(landProxySeedMaskByCell, cols, rows)
-      const proxyRadiusCells = 220 / cellSizeMeters
+      const proxyMeters =
+        !hasResidentialEvidence && nonExcludedIncludedCount < minHabitableInclusionCells ? 380 : 220
+      const proxyRadiusCells = proxyMeters / cellSizeMeters
       const proxyMaxSq = proxyRadiusCells * proxyRadiusCells
 
       for (let i = 0; i < cellCount; i += 1) {
         if (
+          !overlayInclusionMaskByCell[i] &&
           proxyDistSq[i] <= proxyMaxSq &&
           cityBoundaryMaskByCell[i] &&
           landScoreCapByCell[i] > 0 &&
+          !waterMaskByCell[i] &&
+          !roadMaskByCell[i] &&
           !overlayExclusionMaskByCell[i] &&
           !noGoMaskByCell[i]
         ) {
           overlayInclusionMaskByCell[i] = 1
+          nonExcludedIncludedCount += 1
         }
       }
     }
+
+    const hasLandInclusionEvidence = nonExcludedIncludedCount >= minHabitableInclusionCells
+    this.hasHabitableLandInclusion = hasLandInclusionEvidence
 
     // 9. Compute scale-invariant crime & registry baselines over covered (positive-density) city land cells
     let crimeActiveCount = 0
@@ -2104,14 +2168,16 @@ export class ScoringEngine {
     // 11. Continuous smooth coverageMask (eliminates square cutoff)
     const coverageMask = computeCoverageMask(
       city,
+      bounds,
       cols,
       rows,
       cellSizeMeters,
       widthMeters,
       heightMeters,
       this.boundaryAreasProjected.length > 0,
-      landPenaltyAreas.length > 0,
+      hasLandInclusionEvidence,
       hasResidentialEvidence,
+      buildingFootprints.length > 0 || residentialSeedGrid !== null,
       waterMaskByCell,
       roadMaskByCell,
       noGoMaskByCell,
@@ -2187,9 +2253,10 @@ export class ScoringEngine {
 
     const activeCriteria = getActiveCriteria(criteria, sf.hasCrimeData, sf.hasRegistryData)
     const totalWeight = activeCriteria.reduce((acc, c) => acc + c.weight, 0)
-    const hasLandEvidence = sf.landPenaltyAreaCount > 0
+    const hasLandEvidence = this.hasHabitableLandInclusion
     const hasMeaningfulEvidence =
       hasLandEvidence ||
+      sf.landPenaltyAreaCount > 0 ||
       sf.poiSignalCount > 0 ||
       sf.noiseSegmentCount > 0 ||
       sf.trafficSegmentCount > 0 ||
@@ -2761,7 +2828,7 @@ export class ScoringEngine {
       origVectorExcl === 'area' ||
       origHasOverlayExcl ||
       origLowCoverage ||
-      (sf.landPenaltyAreaCount > 0 && !origHasOverlayInc && !origHasRes)
+      (this.hasHabitableLandInclusion && !origHasOverlayInc && !origHasRes)
 
     if (origExcluded) {
       const snapped = this.findNearestHabitablePoint(orig.x, orig.y, MAX_SNAP_RADIUS_METERS)
@@ -2922,7 +2989,7 @@ export class ScoringEngine {
       vectorExclusion === 'water'
     const isRoad = vectorExclusion === 'road' || Boolean(sf.roadMaskByCell[cellIndex])
     const isAreaExcluded = vectorExclusion === 'area'
-    const hasLandEvidence = sf.landPenaltyAreaCount > 0
+    const hasLandEvidence = this.hasHabitableLandInclusion
     const isOutsideCity = !inFieldBounds || !isInsideBoundary
     const isExcluded =
       isOutsideCity ||

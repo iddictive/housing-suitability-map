@@ -257,14 +257,29 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       }
 
       if (!preserveExisting) {
-        setState((prev) => ({
-          ...prev,
+        setState({
+          pois: [],
+          crimeIncidents: [],
+          registryRiskPoints: [],
+          noiseSegments: [],
+          landPenaltyAreas: [],
+          trafficSegments: [],
+          buildingFootprints: [],
+          residentialSeedGrid: null,
+          dataMode: 'live',
+          crimeDataMode: 'empty',
+          registryDataMode: 'empty',
+          buildingDataMode: 'loading',
+          buildingTotalCount: 0,
+          buildingIsCapped: false,
+          dataOrigin: 'live',
+          fetchedAt: null,
           isLoading: true,
           isRefreshing: false,
           loadProgress: 10,
           loadStages: initialStages,
           error: null,
-        }))
+        })
       } else {
         setState((prev) => ({
           ...prev,
