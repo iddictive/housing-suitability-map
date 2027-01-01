@@ -1,5 +1,6 @@
-import { useState, type CSSProperties, type SyntheticEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react'
 import {
+  ChevronUp,
   Globe,
   Layers,
   LocateFixed,
@@ -40,6 +41,72 @@ export function MapControls({
 }: MapControlsProps) {
   const isDark = theme === 'dark'
   const [isClearHovered, setIsClearHovered] = useState(false)
+  const [authorMenuOpen, setAuthorMenuOpen] = useState(false)
+  const authorMenuRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!authorMenuOpen) return
+    const handlePointerDown = (event: PointerEvent) => {
+      if (authorMenuRef.current && !authorMenuRef.current.contains(event.target as Node)) {
+        setAuthorMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAuthorMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    window.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      window.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [authorMenuOpen])
+
+  const authorWebsiteRole = language === 'ru' ? 'Сайт ↗' : 'Website ↗'
+  const authorGithubRole = language === 'ru' ? 'Код ↗' : 'Source ↗'
+
+  const renderAuthorPopover = (direction: 'up' | 'left') =>
+    authorMenuOpen ? (
+      <div
+        aria-label="Project and author links"
+        className={`map-author-popover map-author-popover--${direction}`}
+        role="menu"
+      >
+        <a
+          className="map-author-popover-item"
+          href="https://iddictive.us"
+          onClick={() => window.setTimeout(() => setAuthorMenuOpen(false), 0)}
+          rel="noopener noreferrer"
+          role="menuitem"
+          target="_blank"
+        >
+          <span className="map-author-popover-main">
+            <Globe size={14} strokeWidth={1.75} aria-hidden="true" />
+            <span>iddictive.us</span>
+          </span>
+          <span className="map-author-popover-role">{authorWebsiteRole}</span>
+        </a>
+        <a
+          className="map-author-popover-item"
+          href="https://github.com/iddictive/housing-suitability-map"
+          onClick={() => window.setTimeout(() => setAuthorMenuOpen(false), 0)}
+          rel="noopener noreferrer"
+          role="menuitem"
+          target="_blank"
+        >
+          <span className="map-author-popover-main">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <path
+                fillRule="evenodd"
+                d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"
+              />
+            </svg>
+            <span>GitHub</span>
+          </span>
+          <span className="map-author-popover-role">{authorGithubRole}</span>
+        </a>
+      </div>
+    ) : null
 
   const buttonSize = isMobile ? 44 : 34
   const iconSize = isMobile ? 17 : 15
@@ -301,17 +368,21 @@ export function MapControls({
 
             <span aria-hidden="true" className="map-util-sep" style={railSeparatorStyle} />
 
-            <a
-              aria-label="Built by Mikhail Drozdov — iddictive.us"
-              className="map-util-btn map-util-btn--author"
-              href="https://iddictive.us"
-              rel="noopener noreferrer"
-              style={baseButtonStyle}
-              target="_blank"
-              title="Built by Mikhail Drozdov — iddictive.us"
-            >
-              <Globe size={iconSize} strokeWidth={iconStroke} />
-            </a>
+            <div className="map-author-menu-anchor" ref={authorMenuRef}>
+              <button
+                aria-expanded={authorMenuOpen}
+                aria-haspopup="menu"
+                aria-label="Links: iddictive.us and GitHub"
+                className={`map-util-btn map-util-btn--author ${authorMenuOpen ? 'is-active' : ''}`}
+                onClick={() => setAuthorMenuOpen((prev) => !prev)}
+                style={baseButtonStyle}
+                title="iddictive.us & GitHub"
+                type="button"
+              >
+                <Globe size={iconSize} strokeWidth={iconStroke} />
+              </button>
+              {renderAuthorPopover('left')}
+            </div>
           </div>
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -414,17 +485,27 @@ export function MapControls({
               <Plus size={iconSize} strokeWidth={1.9} />
             </button>
           </div>
-          <a
-            aria-label="Built by Mikhail Drozdov — iddictive.us"
-            className="map-util-group map-author-badge"
-            href="https://iddictive.us"
-            rel="noopener noreferrer"
-            target="_blank"
-            title="Built by Mikhail Drozdov — iddictive.us"
-          >
-            <Globe size={13.5} strokeWidth={1.8} aria-hidden="true" />
-            <span>iddictive.us</span>
-          </a>
+          <div className="map-author-menu-anchor" ref={authorMenuRef}>
+            <button
+              aria-expanded={authorMenuOpen}
+              aria-haspopup="menu"
+              aria-label="Links: iddictive.us and GitHub"
+              className={`map-util-group map-author-badge ${authorMenuOpen ? 'is-open' : ''}`}
+              onClick={() => setAuthorMenuOpen((prev) => !prev)}
+              title="iddictive.us & GitHub"
+              type="button"
+            >
+              <Globe size={13.5} strokeWidth={1.8} aria-hidden="true" />
+              <span>iddictive</span>
+              <ChevronUp
+                size={12}
+                strokeWidth={1.9}
+                aria-hidden="true"
+                className="map-author-chev"
+              />
+            </button>
+            {renderAuthorPopover('up')}
+          </div>
           </div>
         )}
       </div>
