@@ -1625,6 +1625,36 @@
   background-color: var(--surface-l3-hover);
 }
 
+.map-author-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 11px;
+  border-radius: var(--radius-well);
+  background-color: var(--surface-l2);
+  color: var(--ink-secondary);
+  box-shadow: var(--shadow-float);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.map-author-badge:hover {
+  background-color: var(--surface-l3-hover);
+  color: var(--ink-primary);
+}
+
+.map-author-badge:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
 /* ==========================================================================
    Single Non-Shifting Overlay Toast (L3 Frosted Glass)
    ========================================================================== */

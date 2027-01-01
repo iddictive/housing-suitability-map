@@ -1,5 +1,6 @@
 import { useState, type CSSProperties, type SyntheticEvent } from 'react'
 import {
+  Globe,
   Layers,
   LocateFixed,
   Map as MapIcon,
@@ -297,8 +298,23 @@ export function MapControls({
             >
               <SquareDashed size={iconSize} strokeWidth={iconStroke} />
             </button>
+
+            <span aria-hidden="true" className="map-util-sep" style={railSeparatorStyle} />
+
+            <a
+              aria-label="Built by Mikhail Drozdov — iddictive.us"
+              className="map-util-btn map-util-btn--author"
+              href="https://iddictive.us"
+              rel="noopener noreferrer"
+              style={baseButtonStyle}
+              target="_blank"
+              title="Built by Mikhail Drozdov — iddictive.us"
+            >
+              <Globe size={iconSize} strokeWidth={iconStroke} />
+            </a>
           </div>
         ) : (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <div className="map-util-group map-util-group--dock" style={horizontalGroupStyle}>
             <button
               aria-label={tooltips.toggleBasemap}
@@ -397,6 +413,18 @@ export function MapControls({
             >
               <Plus size={iconSize} strokeWidth={1.9} />
             </button>
+          </div>
+          <a
+            aria-label="Built by Mikhail Drozdov — iddictive.us"
+            className="map-util-group map-author-badge"
+            href="https://iddictive.us"
+            rel="noopener noreferrer"
+            target="_blank"
+            title="Built by Mikhail Drozdov — iddictive.us"
+          >
+            <Globe size={13.5} strokeWidth={1.8} aria-hidden="true" />
+            <span>iddictive.us</span>
+          </a>
           </div>
         )}
       </div>
