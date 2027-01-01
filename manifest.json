@@ -2,11 +2,12 @@
   "version": 1,
   "gridLatDeg": 0.25,
   "gridLngDeg": 0.25,
-  "updatedAt": "2027-01-01T20:21:48.472Z",
+  "updatedAt": "2027-01-01T20:22:41.593Z",
   "completedStates": [
     "district-of-columbia",
     "massachusetts",
-    "new-york"
+    "new-york",
+    "new-jersey"
   ],
   "totalStates": 51,
   "tiles": {
@@ -595,38 +596,42 @@
     },
     "161_-298": {
       "file": "tiles/z025/161_-298.json.gz",
-      "bytes": 886,
-      "buildings": 1,
-      "pois": 0,
+      "bytes": 334379,
+      "buildings": 32898,
+      "pois": 427,
       "states": [
+        "NJ",
         "NY"
       ]
     },
     "161_-297": {
       "file": "tiles/z025/161_-297.json.gz",
-      "bytes": 1571,
-      "buildings": 103,
-      "pois": 3,
+      "bytes": 242840,
+      "buildings": 12890,
+      "pois": 404,
       "states": [
+        "NJ",
         "NY"
       ]
     },
     "162_-298": {
       "file": "tiles/z025/162_-298.json.gz",
-      "bytes": 2309,
-      "buildings": 438,
-      "pois": 3,
+      "bytes": 414079,
+      "buildings": 68858,
+      "pois": 986,
       "states": [
+        "NJ",
         "NY"
       ]
     },
     "162_-297": {
       "file": "tiles/z025/162_-297.json.gz",
-      "bytes": 268390,
+      "bytes": 513297,
       "buildings": 166525,
-      "pois": 2972,
+      "pois": 3992,
       "crime": 1163,
       "states": [
+        "NJ",
         "NY"
       ]
     },
@@ -679,21 +684,23 @@
     },
     "163_-297": {
       "file": "tiles/z025/163_-297.json.gz",
-      "bytes": 8423,
-      "buildings": 115,
-      "pois": 40,
+      "bytes": 559423,
+      "buildings": 177708,
+      "pois": 1831,
       "crime": 15,
       "states": [
+        "NJ",
         "NY"
       ]
     },
     "163_-296": {
       "file": "tiles/z025/163_-296.json.gz",
-      "bytes": 631242,
+      "bytes": 721553,
       "buildings": 287283,
-      "pois": 6764,
+      "pois": 6990,
       "crime": 5152,
       "states": [
+        "NJ",
         "NY"
       ]
     },
@@ -763,28 +770,31 @@
     },
     "164_-298": {
       "file": "tiles/z025/164_-298.json.gz",
-      "bytes": 39645,
-      "buildings": 565,
-      "pois": 16,
+      "bytes": 169047,
+      "buildings": 9156,
+      "pois": 138,
       "states": [
+        "NJ",
         "NY"
       ]
     },
     "164_-297": {
       "file": "tiles/z025/164_-297.json.gz",
-      "bytes": 98686,
-      "buildings": 5711,
-      "pois": 186,
+      "bytes": 226575,
+      "buildings": 23709,
+      "pois": 369,
       "states": [
+        "NJ",
         "NY"
       ]
     },
     "164_-296": {
       "file": "tiles/z025/164_-296.json.gz",
-      "bytes": 260409,
+      "bytes": 266432,
       "buildings": 81705,
-      "pois": 681,
+      "pois": 698,
       "states": [
+        "NJ",
         "NY"
       ]
     },
@@ -844,28 +854,31 @@
     },
     "165_-300": {
       "file": "tiles/z025/165_-300.json.gz",
-      "bytes": 13345,
-      "buildings": 29,
-      "pois": 4,
+      "bytes": 30356,
+      "buildings": 170,
+      "pois": 7,
       "states": [
+        "NJ",
         "NY"
       ]
     },
     "165_-299": {
       "file": "tiles/z025/165_-299.json.gz",
-      "bytes": 81330,
+      "bytes": 114753,
       "buildings": 3474,
-      "pois": 53,
+      "pois": 56,
       "states": [
+        "NJ",
         "NY"
       ]
     },
     "165_-298": {
       "file": "tiles/z025/165_-298.json.gz",
-      "bytes": 133185,
+      "bytes": 134223,
       "buildings": 25925,
-      "pois": 273,
+      "pois": 274,
       "states": [
+        "NJ",
         "NY"
       ]
     },
@@ -3234,6 +3247,411 @@
       "pois": 2,
       "states": [
         "NY"
+      ]
+    },
+    "155_-301": {
+      "file": "tiles/z025/155_-301.json.gz",
+      "bytes": 438,
+      "buildings": 1,
+      "pois": 1,
+      "states": [
+        "NJ"
+      ]
+    },
+    "155_-300": {
+      "file": "tiles/z025/155_-300.json.gz",
+      "bytes": 47222,
+      "buildings": 10986,
+      "pois": 109,
+      "states": [
+        "NJ"
+      ]
+    },
+    "156_-302": {
+      "file": "tiles/z025/156_-302.json.gz",
+      "bytes": 325,
+      "buildings": 1,
+      "pois": 0,
+      "states": [
+        "NJ"
+      ]
+    },
+    "156_-301": {
+      "file": "tiles/z025/156_-301.json.gz",
+      "bytes": 26229,
+      "buildings": 1033,
+      "pois": 0,
+      "states": [
+        "NJ"
+      ]
+    },
+    "156_-300": {
+      "file": "tiles/z025/156_-300.json.gz",
+      "bytes": 206666,
+      "buildings": 4551,
+      "pois": 48,
+      "states": [
+        "NJ"
+      ]
+    },
+    "156_-299": {
+      "file": "tiles/z025/156_-299.json.gz",
+      "bytes": 51749,
+      "buildings": 716,
+      "pois": 24,
+      "states": [
+        "NJ"
+      ]
+    },
+    "157_-303": {
+      "file": "tiles/z025/157_-303.json.gz",
+      "bytes": 5975,
+      "buildings": 55,
+      "pois": 0,
+      "states": [
+        "NJ"
+      ]
+    },
+    "157_-302": {
+      "file": "tiles/z025/157_-302.json.gz",
+      "bytes": 138382,
+      "buildings": 295,
+      "pois": 10,
+      "states": [
+        "NJ"
+      ]
+    },
+    "157_-301": {
+      "file": "tiles/z025/157_-301.json.gz",
+      "bytes": 250223,
+      "buildings": 19711,
+      "pois": 104,
+      "states": [
+        "NJ"
+      ]
+    },
+    "157_-300": {
+      "file": "tiles/z025/157_-300.json.gz",
+      "bytes": 192723,
+      "buildings": 7016,
+      "pois": 25,
+      "states": [
+        "NJ"
+      ]
+    },
+    "157_-299": {
+      "file": "tiles/z025/157_-299.json.gz",
+      "bytes": 266938,
+      "buildings": 8332,
+      "pois": 203,
+      "states": [
+        "NJ"
+      ]
+    },
+    "157_-298": {
+      "file": "tiles/z025/157_-298.json.gz",
+      "bytes": 108833,
+      "buildings": 9219,
+      "pois": 263,
+      "states": [
+        "NJ"
+      ]
+    },
+    "158_-303": {
+      "file": "tiles/z025/158_-303.json.gz",
+      "bytes": 29165,
+      "buildings": 1768,
+      "pois": 15,
+      "states": [
+        "NJ"
+      ]
+    },
+    "158_-302": {
+      "file": "tiles/z025/158_-302.json.gz",
+      "bytes": 212279,
+      "buildings": 3620,
+      "pois": 32,
+      "states": [
+        "NJ"
+      ]
+    },
+    "158_-301": {
+      "file": "tiles/z025/158_-301.json.gz",
+      "bytes": 238555,
+      "buildings": 18963,
+      "pois": 133,
+      "states": [
+        "NJ"
+      ]
+    },
+    "158_-300": {
+      "file": "tiles/z025/158_-300.json.gz",
+      "bytes": 221634,
+      "buildings": 4508,
+      "pois": 45,
+      "states": [
+        "NJ"
+      ]
+    },
+    "158_-299": {
+      "file": "tiles/z025/158_-299.json.gz",
+      "bytes": 211272,
+      "buildings": 473,
+      "pois": 19,
+      "states": [
+        "NJ"
+      ]
+    },
+    "158_-298": {
+      "file": "tiles/z025/158_-298.json.gz",
+      "bytes": 202217,
+      "buildings": 2457,
+      "pois": 57,
+      "states": [
+        "NJ"
+      ]
+    },
+    "158_-297": {
+      "file": "tiles/z025/158_-297.json.gz",
+      "bytes": 53539,
+      "buildings": 18621,
+      "pois": 52,
+      "states": [
+        "NJ"
+      ]
+    },
+    "159_-302": {
+      "file": "tiles/z025/159_-302.json.gz",
+      "bytes": 91847,
+      "buildings": 1181,
+      "pois": 16,
+      "states": [
+        "NJ"
+      ]
+    },
+    "159_-301": {
+      "file": "tiles/z025/159_-301.json.gz",
+      "bytes": 329082,
+      "buildings": 61628,
+      "pois": 768,
+      "states": [
+        "NJ"
+      ]
+    },
+    "159_-300": {
+      "file": "tiles/z025/159_-300.json.gz",
+      "bytes": 305953,
+      "buildings": 30730,
+      "pois": 276,
+      "states": [
+        "NJ"
+      ]
+    },
+    "159_-299": {
+      "file": "tiles/z025/159_-299.json.gz",
+      "bytes": 232144,
+      "buildings": 13239,
+      "pois": 41,
+      "states": [
+        "NJ"
+      ]
+    },
+    "159_-298": {
+      "file": "tiles/z025/159_-298.json.gz",
+      "bytes": 155636,
+      "buildings": 11636,
+      "pois": 28,
+      "states": [
+        "NJ"
+      ]
+    },
+    "159_-297": {
+      "file": "tiles/z025/159_-297.json.gz",
+      "bytes": 173949,
+      "buildings": 39967,
+      "pois": 183,
+      "states": [
+        "NJ"
+      ]
+    },
+    "160_-301": {
+      "file": "tiles/z025/160_-301.json.gz",
+      "bytes": 7218,
+      "buildings": 514,
+      "pois": 12,
+      "states": [
+        "NJ"
+      ]
+    },
+    "160_-300": {
+      "file": "tiles/z025/160_-300.json.gz",
+      "bytes": 151218,
+      "buildings": 16041,
+      "pois": 282,
+      "states": [
+        "NJ"
+      ]
+    },
+    "160_-299": {
+      "file": "tiles/z025/160_-299.json.gz",
+      "bytes": 259086,
+      "buildings": 54145,
+      "pois": 292,
+      "states": [
+        "NJ"
+      ]
+    },
+    "160_-298": {
+      "file": "tiles/z025/160_-298.json.gz",
+      "bytes": 263019,
+      "buildings": 6345,
+      "pois": 175,
+      "states": [
+        "NJ"
+      ]
+    },
+    "160_-297": {
+      "file": "tiles/z025/160_-297.json.gz",
+      "bytes": 311163,
+      "buildings": 15847,
+      "pois": 387,
+      "states": [
+        "NJ"
+      ]
+    },
+    "160_-296": {
+      "file": "tiles/z025/160_-296.json.gz",
+      "bytes": 1558,
+      "buildings": 215,
+      "pois": 9,
+      "states": [
+        "NJ"
+      ]
+    },
+    "161_-301": {
+      "file": "tiles/z025/161_-301.json.gz",
+      "bytes": 17869,
+      "buildings": 265,
+      "pois": 5,
+      "states": [
+        "NJ"
+      ]
+    },
+    "161_-300": {
+      "file": "tiles/z025/161_-300.json.gz",
+      "bytes": 175328,
+      "buildings": 13828,
+      "pois": 138,
+      "states": [
+        "NJ"
+      ]
+    },
+    "161_-299": {
+      "file": "tiles/z025/161_-299.json.gz",
+      "bytes": 319597,
+      "buildings": 43799,
+      "pois": 317,
+      "states": [
+        "NJ"
+      ]
+    },
+    "161_-296": {
+      "file": "tiles/z025/161_-296.json.gz",
+      "bytes": 20857,
+      "buildings": 4719,
+      "pois": 65,
+      "states": [
+        "NJ"
+      ]
+    },
+    "162_-301": {
+      "file": "tiles/z025/162_-301.json.gz",
+      "bytes": 116155,
+      "buildings": 10143,
+      "pois": 101,
+      "states": [
+        "NJ"
+      ]
+    },
+    "162_-300": {
+      "file": "tiles/z025/162_-300.json.gz",
+      "bytes": 198372,
+      "buildings": 18928,
+      "pois": 132,
+      "states": [
+        "NJ"
+      ]
+    },
+    "162_-299": {
+      "file": "tiles/z025/162_-299.json.gz",
+      "bytes": 328535,
+      "buildings": 53754,
+      "pois": 348,
+      "states": [
+        "NJ"
+      ]
+    },
+    "163_-301": {
+      "file": "tiles/z025/163_-301.json.gz",
+      "bytes": 80001,
+      "buildings": 4584,
+      "pois": 24,
+      "states": [
+        "NJ"
+      ]
+    },
+    "163_-300": {
+      "file": "tiles/z025/163_-300.json.gz",
+      "bytes": 207579,
+      "buildings": 14337,
+      "pois": 108,
+      "states": [
+        "NJ"
+      ]
+    },
+    "163_-299": {
+      "file": "tiles/z025/163_-299.json.gz",
+      "bytes": 289709,
+      "buildings": 31192,
+      "pois": 287,
+      "states": [
+        "NJ"
+      ]
+    },
+    "163_-298": {
+      "file": "tiles/z025/163_-298.json.gz",
+      "bytes": 396175,
+      "buildings": 84127,
+      "pois": 714,
+      "states": [
+        "NJ"
+      ]
+    },
+    "164_-301": {
+      "file": "tiles/z025/164_-301.json.gz",
+      "bytes": 8218,
+      "buildings": 96,
+      "pois": 0,
+      "states": [
+        "NJ"
+      ]
+    },
+    "164_-300": {
+      "file": "tiles/z025/164_-300.json.gz",
+      "bytes": 110682,
+      "buildings": 1265,
+      "pois": 39,
+      "states": [
+        "NJ"
+      ]
+    },
+    "164_-299": {
+      "file": "tiles/z025/164_-299.json.gz",
+      "bytes": 211483,
+      "buildings": 6754,
+      "pois": 88,
+      "states": [
+        "NJ"
       ]
     }
   }
