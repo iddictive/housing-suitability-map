@@ -2,8 +2,29 @@
   "version": 1,
   "gridLatDeg": 0.25,
   "gridLngDeg": 0.25,
-  "updatedAt": "2027-01-01T20:15:29.942Z",
-  "completedStates": [],
+  "updatedAt": "2027-01-01T20:15:36.939Z",
+  "completedStates": [
+    "district-of-columbia"
+  ],
   "totalStates": 51,
-  "tiles": {}
+  "tiles": {
+    "155_-309": {
+      "file": "tiles/z025/155_-309.json.gz",
+      "bytes": 209038,
+      "buildings": 89820,
+      "pois": 1697,
+      "states": [
+        "DC"
+      ]
+    },
+    "155_-308": {
+      "file": "tiles/z025/155_-308.json.gz",
+      "bytes": 110617,
+      "buildings": 69133,
+      "pois": 459,
+      "states": [
+        "DC"
+      ]
+    }
+  }
 }
