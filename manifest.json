@@ -2,7 +2,7 @@
   "version": 1,
   "gridLatDeg": 0.25,
   "gridLngDeg": 0.25,
-  "updatedAt": "2027-01-01T21:34:11.028Z",
+  "updatedAt": "2027-01-01T21:34:41.972Z",
   "completedStates": [
     "district-of-columbia",
     "massachusetts",
@@ -24,7 +24,8 @@
     "minnesota",
     "michigan",
     "ohio",
-    "connecticut"
+    "connecticut",
+    "rhode-island"
   ],
   "totalStates": 51,
   "tiles": {
@@ -69,11 +70,12 @@
     },
     "165_-285": {
       "file": "tiles/z025/165_-285.json.gz",
-      "bytes": 1853,
-      "buildings": 61,
-      "pois": 0,
+      "bytes": 14678,
+      "buildings": 1309,
+      "pois": 2,
       "states": [
-        "MA"
+        "MA",
+        "RI"
       ]
     },
     "165_-284": {
@@ -91,7 +93,8 @@
       "buildings": 21879,
       "pois": 238,
       "states": [
-        "MA"
+        "MA",
+        "RI"
       ]
     },
     "165_-282": {
@@ -123,20 +126,22 @@
     },
     "166_-286": {
       "file": "tiles/z025/166_-286.json.gz",
-      "bytes": 2803,
-      "buildings": 59,
-      "pois": 1,
+      "bytes": 322557,
+      "buildings": 53933,
+      "pois": 332,
       "states": [
-        "MA"
+        "MA",
+        "RI"
       ]
     },
     "166_-285": {
       "file": "tiles/z025/166_-285.json.gz",
-      "bytes": 163947,
+      "bytes": 269189,
       "buildings": 54790,
-      "pois": 325,
+      "pois": 374,
       "states": [
-        "MA"
+        "MA",
+        "RI"
       ]
     },
     "166_-284": {
@@ -196,11 +201,12 @@
     },
     "167_-286": {
       "file": "tiles/z025/167_-286.json.gz",
-      "bytes": 108877,
-      "buildings": 41912,
-      "pois": 173,
+      "bytes": 466610,
+      "buildings": 73053,
+      "pois": 861,
       "states": [
-        "MA"
+        "MA",
+        "RI"
       ]
     },
     "167_-285": {
@@ -330,30 +336,33 @@
     },
     "168_-288": {
       "file": "tiles/z025/168_-288.json.gz",
-      "bytes": 214449,
+      "bytes": 218207,
       "buildings": 65775,
       "pois": 274,
       "states": [
         "CT",
-        "MA"
+        "MA",
+        "RI"
       ]
     },
     "168_-287": {
       "file": "tiles/z025/168_-287.json.gz",
-      "bytes": 209257,
+      "bytes": 252500,
       "buildings": 65148,
-      "pois": 338,
+      "pois": 366,
       "states": [
-        "MA"
+        "MA",
+        "RI"
       ]
     },
     "168_-286": {
       "file": "tiles/z025/168_-286.json.gz",
-      "bytes": 302459,
+      "bytes": 326244,
       "buildings": 74820,
-      "pois": 710,
+      "pois": 721,
       "states": [
-        "MA"
+        "MA",
+        "RI"
       ]
     },
     "168_-285": {
@@ -956,12 +965,13 @@
     },
     "165_-288": {
       "file": "tiles/z025/165_-288.json.gz",
-      "bytes": 131520,
+      "bytes": 228271,
       "buildings": 23095,
-      "pois": 256,
+      "pois": 292,
       "states": [
         "CT",
-        "NY"
+        "NY",
+        "RI"
       ]
     },
     "166_-301": {
@@ -58626,11 +58636,12 @@
     },
     "166_-288": {
       "file": "tiles/z025/166_-288.json.gz",
-      "bytes": 113824,
+      "bytes": 181533,
       "buildings": 22504,
-      "pois": 163,
+      "pois": 165,
       "states": [
-        "CT"
+        "CT",
+        "RI"
       ]
     },
     "167_-293": {
@@ -58671,11 +58682,57 @@
     },
     "167_-288": {
       "file": "tiles/z025/167_-288.json.gz",
-      "bytes": 150792,
+      "bytes": 217223,
       "buildings": 28169,
-      "pois": 304,
+      "pois": 305,
       "states": [
-        "CT"
+        "CT",
+        "RI"
+      ]
+    },
+    "164_-287": {
+      "file": "tiles/z025/164_-287.json.gz",
+      "bytes": 26438,
+      "buildings": 2647,
+      "pois": 90,
+      "states": [
+        "RI"
+      ]
+    },
+    "165_-287": {
+      "file": "tiles/z025/165_-287.json.gz",
+      "bytes": 245304,
+      "buildings": 21623,
+      "pois": 44,
+      "states": [
+        "RI"
+      ]
+    },
+    "165_-286": {
+      "file": "tiles/z025/165_-286.json.gz",
+      "bytes": 86100,
+      "buildings": 23071,
+      "pois": 161,
+      "states": [
+        "RI"
+      ]
+    },
+    "166_-287": {
+      "file": "tiles/z025/166_-287.json.gz",
+      "bytes": 447235,
+      "buildings": 15216,
+      "pois": 121,
+      "states": [
+        "RI"
+      ]
+    },
+    "167_-287": {
+      "file": "tiles/z025/167_-287.json.gz",
+      "bytes": 452838,
+      "buildings": 7045,
+      "pois": 111,
+      "states": [
+        "RI"
       ]
     }
   }
