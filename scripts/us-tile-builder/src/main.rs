@@ -665,9 +665,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         continue;
                     }
                     let id = if seg_idx == 0 {
-                        format!("w{}", w.id)
+                        format!("{state_code}:w{}", w.id)
                     } else {
-                        format!("w{}-{}", w.id, seg_idx)
+                        format!("{state_code}:w{}-{}", w.id, seg_idx)
                     };
                     let name = w
                         .tags
@@ -721,7 +721,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         let acc = tiles.entry(tk).or_insert_with(|| TileAcc::new(tb));
                         acc.land_areas.push(LandPenaltyArea {
-                            id: format!("lw{}-{}", w.id, seg_idx),
+                            id: format!("{state_code}:lw{}-{}", w.id, seg_idx),
                             name: name.clone(),
                             kind: kind.to_string(),
                             points: simp,
@@ -749,7 +749,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let acc = tiles.entry(tk).or_insert_with(|| TileAcc::new(tb));
                     acc.land_areas.push(LandPenaltyArea {
-                        id: format!("pw{}", w.id),
+                        id: format!("{state_code}:pw{}", w.id),
                         name,
                         kind: kind.to_string(),
                         points: simp,
@@ -827,7 +827,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let acc = tiles.entry(tk).or_insert_with(|| TileAcc::new(tb));
                 acc.land_areas.push(LandPenaltyArea {
-                    id: format!("pr{}-{}", rel.id, o_idx),
+                    id: format!("{state_code}:pr{}-{}", rel.id, o_idx),
                     name: name.clone(),
                     kind: kind.to_string(),
                     points: simp_outer,

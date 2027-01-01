@@ -299,6 +299,30 @@ export function mergeResidentialSeedGrids(
   }
 }
 
+/**
+ * Clipped multi-tile geometries (water polygons, land-use areas, roads, rail, traffic) share the
+ * same OSM relation/way `id` across adjacent tiles even though each tile holds a distinct spatial
+ * slice clipped to that tile's bounds. Always preserve every tile's slice with a tile-scoped ID
+ * so rivers, bays, and highways crossing a 0.25° tile border are never dropped.
+ */
+function mergeTileClippedGeometries<T extends { id: string }>(
+  tiles: UsChunkPayload[],
+  pick: (tile: UsChunkPayload) => T[] | undefined,
+): T[] {
+  const out: T[] = []
+  for (let i = 0; i < tiles.length; i += 1) {
+    const tile = tiles[i]
+    const list = pick(tile)
+    if (!list || list.length === 0) continue
+    const prefix = `${tile.k}:`
+    for (let j = 0; j < list.length; j += 1) {
+      const item = list[j]
+      out.push({ ...item, id: `${prefix}${item.id}` })
+    }
+  }
+  return out
+}
+
 function dedupeById<T extends { id: string }>(lists: T[][]): T[] {
   const seen = new Set<string>()
   const out: T[] = []
@@ -390,10 +414,10 @@ export async function loadUsChunksForBounds(
     pois: dedupeById(tiles.map((t) => t.pois ?? [])),
     crimeIncidents: dedupeById(tiles.map((t) => t.crimeIncidents ?? [])),
     registryRiskPoints: [],
-    noiseSegments: dedupeById(tiles.map((t) => t.noiseSegments ?? [])),
+    noiseSegments: mergeTileClippedGeometries(tiles, (t) => t.noiseSegments),
     noiseComplaints: tiles.flatMap((t) => t.noiseComplaints ?? []),
-    landPenaltyAreas: dedupeById(tiles.map((t) => t.landPenaltyAreas ?? [])),
-    trafficSegments: dedupeById(tiles.map((t) => t.trafficSegments ?? [])),
+    landPenaltyAreas: mergeTileClippedGeometries(tiles, (t) => t.landPenaltyAreas),
+    trafficSegments: mergeTileClippedGeometries(tiles, (t) => t.trafficSegments),
     dataMode: 'live',
     crimeDataMode: tiles.some((t) => (t.crimeIncidents?.length ?? 0) > 0) ? 'live' : 'empty',
     registryDataMode: 'empty',

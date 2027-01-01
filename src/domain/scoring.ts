@@ -1034,7 +1034,7 @@ const computeOpportunity = (
 }
 
 const MAX_SNAP_RADIUS_METERS = 1_500
-const MIN_SNAP_COVERAGE = 0.12
+const MIN_SNAP_COVERAGE = 0.32
 const MIN_HABITABLE_RELATIVE_SCORE = 0.04
 const MIN_HABITABLE_ABSOLUTE_SCORE = 0.02
 
@@ -3499,7 +3499,7 @@ export class ScoringEngine {
       if (sf.hasResidentialEvidence && sf.residentialCandidateMaskByCell[idx] !== 1) {
         return false
       }
-      if (requireVisibleCoverage && sf.coverageMask[idx] < MIN_SNAP_COVERAGE) {
+      if (requireVisibleCoverage && (sf.coverageMask[idx] < MIN_SNAP_COVERAGE || sf.landScoreCapByCell[idx] < 0.6)) {
         return false
       }
       if (lastScores && lastScores[idx] <= 0) {
