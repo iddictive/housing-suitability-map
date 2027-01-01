@@ -2,7 +2,7 @@
   "version": 1,
   "gridLatDeg": 0.25,
   "gridLngDeg": 0.25,
-  "updatedAt": "2027-01-01T21:53:47.571Z",
+  "updatedAt": "2027-01-01T21:58:11.360Z",
   "completedStates": [
     "district-of-columbia",
     "massachusetts",
@@ -31,7 +31,8 @@
     "missouri",
     "wisconsin",
     "utah",
-    "nevada"
+    "nevada",
+    "south-carolina"
   ],
   "totalStates": 51,
   "tiles": {
@@ -31573,20 +31574,22 @@
     },
     "128_-325": {
       "file": "tiles/z025/128_-325.json.gz",
-      "bytes": 213342,
+      "bytes": 242698,
       "buildings": 79552,
-      "pois": 354,
+      "pois": 358,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "128_-324": {
       "file": "tiles/z025/128_-324.json.gz",
-      "bytes": 45376,
+      "bytes": 138205,
       "buildings": 9704,
-      "pois": 45,
+      "pois": 122,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "129_-340": {
@@ -31726,11 +31729,12 @@
     },
     "129_-325": {
       "file": "tiles/z025/129_-325.json.gz",
-      "bytes": 23699,
+      "bytes": 66184,
       "buildings": 5072,
-      "pois": 19,
+      "pois": 28,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "130_-341": {
@@ -31870,20 +31874,22 @@
     },
     "130_-326": {
       "file": "tiles/z025/130_-326.json.gz",
-      "bytes": 9279,
-      "buildings": 6,
-      "pois": 1,
+      "bytes": 12983,
+      "buildings": 181,
+      "pois": 2,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "130_-325": {
       "file": "tiles/z025/130_-325.json.gz",
-      "bytes": 1537,
-      "buildings": 1,
-      "pois": 0,
+      "bytes": 30537,
+      "buildings": 530,
+      "pois": 2,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "131_-341": {
@@ -32149,20 +32155,22 @@
     },
     "132_-328": {
       "file": "tiles/z025/132_-328.json.gz",
-      "bytes": 15529,
+      "bytes": 16753,
       "buildings": 1501,
       "pois": 0,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "132_-327": {
       "file": "tiles/z025/132_-327.json.gz",
-      "bytes": 6376,
-      "buildings": 12,
+      "bytes": 15893,
+      "buildings": 90,
       "pois": 2,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "133_-342": {
@@ -32293,11 +32301,12 @@
     },
     "133_-328": {
       "file": "tiles/z025/133_-328.json.gz",
-      "bytes": 59369,
+      "bytes": 88966,
       "buildings": 10844,
-      "pois": 73,
+      "pois": 94,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "134_-342": {
@@ -32419,20 +32428,22 @@
     },
     "134_-329": {
       "file": "tiles/z025/134_-329.json.gz",
-      "bytes": 66786,
+      "bytes": 90380,
       "buildings": 38695,
-      "pois": 107,
+      "pois": 117,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "134_-328": {
       "file": "tiles/z025/134_-328.json.gz",
-      "bytes": 3228,
-      "buildings": 40,
-      "pois": 1,
+      "bytes": 51379,
+      "buildings": 11999,
+      "pois": 54,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "135_-342": {
@@ -32536,20 +32547,22 @@
     },
     "135_-331": {
       "file": "tiles/z025/135_-331.json.gz",
-      "bytes": 21003,
+      "bytes": 27524,
       "buildings": 423,
-      "pois": 5,
+      "pois": 7,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "135_-330": {
       "file": "tiles/z025/135_-330.json.gz",
-      "bytes": 24969,
-      "buildings": 105,
-      "pois": 4,
+      "bytes": 54756,
+      "buildings": 445,
+      "pois": 16,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "136_-342": {
@@ -32653,11 +32666,12 @@
     },
     "136_-331": {
       "file": "tiles/z025/136_-331.json.gz",
-      "bytes": 26488,
-      "buildings": 14,
-      "pois": 4,
+      "bytes": 56194,
+      "buildings": 985,
+      "pois": 10,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "137_-342": {
@@ -32743,20 +32757,22 @@
     },
     "137_-333": {
       "file": "tiles/z025/137_-333.json.gz",
-      "bytes": 54215,
+      "bytes": 57139,
       "buildings": 2679,
       "pois": 38,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "137_-332": {
       "file": "tiles/z025/137_-332.json.gz",
-      "bytes": 35680,
+      "bytes": 61164,
       "buildings": 1185,
-      "pois": 15,
+      "pois": 23,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "138_-343": {
@@ -32842,20 +32858,22 @@
     },
     "138_-334": {
       "file": "tiles/z025/138_-334.json.gz",
-      "bytes": 33761,
+      "bytes": 35640,
       "buildings": 2647,
       "pois": 19,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "138_-333": {
       "file": "tiles/z025/138_-333.json.gz",
-      "bytes": 14441,
-      "buildings": 240,
-      "pois": 0,
+      "bytes": 44119,
+      "buildings": 841,
+      "pois": 10,
       "states": [
-        "GA"
+        "GA",
+        "SC"
       ]
     },
     "139_-343": {
@@ -32951,22 +32969,24 @@
     },
     "139_-334": {
       "file": "tiles/z025/139_-334.json.gz",
-      "bytes": 24422,
+      "bytes": 26679,
       "buildings": 1531,
-      "pois": 32,
+      "pois": 33,
       "states": [
         "GA",
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "139_-333": {
       "file": "tiles/z025/139_-333.json.gz",
-      "bytes": 18201,
-      "buildings": 3,
-      "pois": 1,
+      "bytes": 51739,
+      "buildings": 434,
+      "pois": 28,
       "states": [
         "GA",
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "147_-437": {
@@ -39646,11 +39666,12 @@
     },
     "135_-315": {
       "file": "tiles/z025/135_-315.json.gz",
-      "bytes": 36517,
+      "bytes": 105365,
       "buildings": 7613,
-      "pois": 17,
+      "pois": 136,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "135_-314": {
@@ -39682,20 +39703,22 @@
     },
     "136_-316": {
       "file": "tiles/z025/136_-316.json.gz",
-      "bytes": 25262,
-      "buildings": 216,
-      "pois": 5,
+      "bytes": 58696,
+      "buildings": 885,
+      "pois": 18,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "136_-315": {
       "file": "tiles/z025/136_-315.json.gz",
-      "bytes": 48813,
+      "bytes": 50466,
       "buildings": 93,
       "pois": 8,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "136_-314": {
@@ -39727,20 +39750,22 @@
     },
     "137_-318": {
       "file": "tiles/z025/137_-318.json.gz",
-      "bytes": 1762,
-      "buildings": 8,
-      "pois": 1,
+      "bytes": 44418,
+      "buildings": 1888,
+      "pois": 21,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "137_-317": {
       "file": "tiles/z025/137_-317.json.gz",
-      "bytes": 34490,
+      "bytes": 57093,
       "buildings": 845,
-      "pois": 10,
+      "pois": 16,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "137_-316": {
@@ -39808,20 +39833,22 @@
     },
     "138_-319": {
       "file": "tiles/z025/138_-319.json.gz",
-      "bytes": 6707,
-      "buildings": 33,
-      "pois": 0,
+      "bytes": 49288,
+      "buildings": 344,
+      "pois": 9,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "138_-318": {
       "file": "tiles/z025/138_-318.json.gz",
-      "bytes": 41876,
+      "bytes": 51874,
       "buildings": 674,
       "pois": 17,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "138_-317": {
@@ -39934,56 +39961,62 @@
     },
     "139_-324": {
       "file": "tiles/z025/139_-324.json.gz",
-      "bytes": 21108,
-      "buildings": 11349,
-      "pois": 16,
+      "bytes": 105001,
+      "buildings": 17165,
+      "pois": 73,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "139_-323": {
       "file": "tiles/z025/139_-323.json.gz",
-      "bytes": 85968,
+      "bytes": 92917,
       "buildings": 41760,
       "pois": 44,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "139_-322": {
       "file": "tiles/z025/139_-322.json.gz",
-      "bytes": 113032,
+      "bytes": 123469,
       "buildings": 18789,
-      "pois": 16,
+      "pois": 20,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "139_-321": {
       "file": "tiles/z025/139_-321.json.gz",
-      "bytes": 21008,
+      "bytes": 26221,
       "buildings": 955,
       "pois": 13,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "139_-320": {
       "file": "tiles/z025/139_-320.json.gz",
-      "bytes": 35583,
+      "bytes": 42909,
       "buildings": 2135,
       "pois": 20,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "139_-319": {
       "file": "tiles/z025/139_-319.json.gz",
-      "bytes": 46430,
+      "bytes": 48956,
       "buildings": 640,
       "pois": 31,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "139_-318": {
@@ -40160,92 +40193,102 @@
     },
     "140_-333": {
       "file": "tiles/z025/140_-333.json.gz",
-      "bytes": 39181,
+      "bytes": 43189,
       "buildings": 2046,
-      "pois": 30,
+      "pois": 31,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "140_-332": {
       "file": "tiles/z025/140_-332.json.gz",
-      "bytes": 34062,
+      "bytes": 46639,
       "buildings": 829,
-      "pois": 8,
+      "pois": 9,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "140_-331": {
       "file": "tiles/z025/140_-331.json.gz",
-      "bytes": 22592,
-      "buildings": 910,
-      "pois": 27,
+      "bytes": 50016,
+      "buildings": 3662,
+      "pois": 39,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "140_-330": {
       "file": "tiles/z025/140_-330.json.gz",
-      "bytes": 22585,
-      "buildings": 294,
-      "pois": 14,
+      "bytes": 135622,
+      "buildings": 13124,
+      "pois": 33,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "140_-329": {
       "file": "tiles/z025/140_-329.json.gz",
-      "bytes": 16751,
-      "buildings": 563,
-      "pois": 16,
+      "bytes": 131912,
+      "buildings": 28041,
+      "pois": 65,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "140_-328": {
       "file": "tiles/z025/140_-328.json.gz",
-      "bytes": 10757,
-      "buildings": 224,
-      "pois": 2,
+      "bytes": 97768,
+      "buildings": 24683,
+      "pois": 56,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "140_-327": {
       "file": "tiles/z025/140_-327.json.gz",
-      "bytes": 14392,
-      "buildings": 223,
-      "pois": 7,
+      "bytes": 58163,
+      "buildings": 689,
+      "pois": 55,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "140_-326": {
       "file": "tiles/z025/140_-326.json.gz",
-      "bytes": 24151,
+      "bytes": 44502,
       "buildings": 1361,
-      "pois": 11,
+      "pois": 26,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "140_-325": {
       "file": "tiles/z025/140_-325.json.gz",
-      "bytes": 86897,
+      "bytes": 136005,
       "buildings": 27610,
-      "pois": 68,
+      "pois": 115,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "140_-324": {
       "file": "tiles/z025/140_-324.json.gz",
-      "bytes": 462706,
+      "bytes": 521486,
       "buildings": 161352,
-      "pois": 1046,
+      "pois": 1119,
       "states": [
-        "NC"
+        "NC",
+        "SC"
       ]
     },
     "140_-323": {
@@ -73692,6 +73735,1005 @@
       "pois": 4,
       "states": [
         "NV"
+      ]
+    },
+    "128_-323": {
+      "file": "tiles/z025/128_-323.json.gz",
+      "bytes": 27365,
+      "buildings": 7022,
+      "pois": 29,
+      "states": [
+        "SC"
+      ]
+    },
+    "129_-324": {
+      "file": "tiles/z025/129_-324.json.gz",
+      "bytes": 120221,
+      "buildings": 2379,
+      "pois": 65,
+      "states": [
+        "SC"
+      ]
+    },
+    "129_-323": {
+      "file": "tiles/z025/129_-323.json.gz",
+      "bytes": 130605,
+      "buildings": 2825,
+      "pois": 87,
+      "states": [
+        "SC"
+      ]
+    },
+    "129_-322": {
+      "file": "tiles/z025/129_-322.json.gz",
+      "bytes": 38492,
+      "buildings": 2037,
+      "pois": 11,
+      "states": [
+        "SC"
+      ]
+    },
+    "130_-324": {
+      "file": "tiles/z025/130_-324.json.gz",
+      "bytes": 82181,
+      "buildings": 163,
+      "pois": 19,
+      "states": [
+        "SC"
+      ]
+    },
+    "130_-323": {
+      "file": "tiles/z025/130_-323.json.gz",
+      "bytes": 136320,
+      "buildings": 44,
+      "pois": 1,
+      "states": [
+        "SC"
+      ]
+    },
+    "130_-322": {
+      "file": "tiles/z025/130_-322.json.gz",
+      "bytes": 152905,
+      "buildings": 390,
+      "pois": 18,
+      "states": [
+        "SC"
+      ]
+    },
+    "130_-321": {
+      "file": "tiles/z025/130_-321.json.gz",
+      "bytes": 95895,
+      "buildings": 1878,
+      "pois": 39,
+      "states": [
+        "SC"
+      ]
+    },
+    "130_-320": {
+      "file": "tiles/z025/130_-320.json.gz",
+      "bytes": 35871,
+      "buildings": 1978,
+      "pois": 37,
+      "states": [
+        "SC"
+      ]
+    },
+    "131_-326": {
+      "file": "tiles/z025/131_-326.json.gz",
+      "bytes": 34913,
+      "buildings": 144,
+      "pois": 2,
+      "states": [
+        "SC"
+      ]
+    },
+    "131_-325": {
+      "file": "tiles/z025/131_-325.json.gz",
+      "bytes": 51302,
+      "buildings": 3805,
+      "pois": 36,
+      "states": [
+        "SC"
+      ]
+    },
+    "131_-324": {
+      "file": "tiles/z025/131_-324.json.gz",
+      "bytes": 29896,
+      "buildings": 180,
+      "pois": 0,
+      "states": [
+        "SC"
+      ]
+    },
+    "131_-323": {
+      "file": "tiles/z025/131_-323.json.gz",
+      "bytes": 61051,
+      "buildings": 2095,
+      "pois": 27,
+      "states": [
+        "SC"
+      ]
+    },
+    "131_-322": {
+      "file": "tiles/z025/131_-322.json.gz",
+      "bytes": 60855,
+      "buildings": 2631,
+      "pois": 32,
+      "states": [
+        "SC"
+      ]
+    },
+    "131_-321": {
+      "file": "tiles/z025/131_-321.json.gz",
+      "bytes": 235083,
+      "buildings": 51422,
+      "pois": 335,
+      "states": [
+        "SC"
+      ]
+    },
+    "131_-320": {
+      "file": "tiles/z025/131_-320.json.gz",
+      "bytes": 316302,
+      "buildings": 35032,
+      "pois": 627,
+      "states": [
+        "SC"
+      ]
+    },
+    "131_-319": {
+      "file": "tiles/z025/131_-319.json.gz",
+      "bytes": 51526,
+      "buildings": 798,
+      "pois": 18,
+      "states": [
+        "SC"
+      ]
+    },
+    "132_-326": {
+      "file": "tiles/z025/132_-326.json.gz",
+      "bytes": 15396,
+      "buildings": 640,
+      "pois": 23,
+      "states": [
+        "SC"
+      ]
+    },
+    "132_-325": {
+      "file": "tiles/z025/132_-325.json.gz",
+      "bytes": 13300,
+      "buildings": 117,
+      "pois": 7,
+      "states": [
+        "SC"
+      ]
+    },
+    "132_-324": {
+      "file": "tiles/z025/132_-324.json.gz",
+      "bytes": 31486,
+      "buildings": 186,
+      "pois": 1,
+      "states": [
+        "SC"
+      ]
+    },
+    "132_-323": {
+      "file": "tiles/z025/132_-323.json.gz",
+      "bytes": 54267,
+      "buildings": 5311,
+      "pois": 13,
+      "states": [
+        "SC"
+      ]
+    },
+    "132_-322": {
+      "file": "tiles/z025/132_-322.json.gz",
+      "bytes": 60113,
+      "buildings": 8845,
+      "pois": 16,
+      "states": [
+        "SC"
+      ]
+    },
+    "132_-321": {
+      "file": "tiles/z025/132_-321.json.gz",
+      "bytes": 190106,
+      "buildings": 33334,
+      "pois": 139,
+      "states": [
+        "SC"
+      ]
+    },
+    "132_-320": {
+      "file": "tiles/z025/132_-320.json.gz",
+      "bytes": 134264,
+      "buildings": 2103,
+      "pois": 14,
+      "states": [
+        "SC"
+      ]
+    },
+    "132_-319": {
+      "file": "tiles/z025/132_-319.json.gz",
+      "bytes": 51072,
+      "buildings": 371,
+      "pois": 1,
+      "states": [
+        "SC"
+      ]
+    },
+    "132_-318": {
+      "file": "tiles/z025/132_-318.json.gz",
+      "bytes": 66933,
+      "buildings": 40,
+      "pois": 6,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-327": {
+      "file": "tiles/z025/133_-327.json.gz",
+      "bytes": 13957,
+      "buildings": 880,
+      "pois": 13,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-326": {
+      "file": "tiles/z025/133_-326.json.gz",
+      "bytes": 21669,
+      "buildings": 480,
+      "pois": 22,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-325": {
+      "file": "tiles/z025/133_-325.json.gz",
+      "bytes": 26415,
+      "buildings": 1168,
+      "pois": 28,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-324": {
+      "file": "tiles/z025/133_-324.json.gz",
+      "bytes": 51489,
+      "buildings": 1545,
+      "pois": 32,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-323": {
+      "file": "tiles/z025/133_-323.json.gz",
+      "bytes": 86041,
+      "buildings": 4623,
+      "pois": 8,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-322": {
+      "file": "tiles/z025/133_-322.json.gz",
+      "bytes": 107721,
+      "buildings": 1766,
+      "pois": 35,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-321": {
+      "file": "tiles/z025/133_-321.json.gz",
+      "bytes": 67360,
+      "buildings": 434,
+      "pois": 3,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-320": {
+      "file": "tiles/z025/133_-320.json.gz",
+      "bytes": 75320,
+      "buildings": 3092,
+      "pois": 12,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-319": {
+      "file": "tiles/z025/133_-319.json.gz",
+      "bytes": 44792,
+      "buildings": 517,
+      "pois": 11,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-318": {
+      "file": "tiles/z025/133_-318.json.gz",
+      "bytes": 87541,
+      "buildings": 549,
+      "pois": 51,
+      "states": [
+        "SC"
+      ]
+    },
+    "133_-317": {
+      "file": "tiles/z025/133_-317.json.gz",
+      "bytes": 48308,
+      "buildings": 515,
+      "pois": 23,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-327": {
+      "file": "tiles/z025/134_-327.json.gz",
+      "bytes": 29281,
+      "buildings": 2143,
+      "pois": 58,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-326": {
+      "file": "tiles/z025/134_-326.json.gz",
+      "bytes": 17028,
+      "buildings": 359,
+      "pois": 14,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-325": {
+      "file": "tiles/z025/134_-325.json.gz",
+      "bytes": 27535,
+      "buildings": 2112,
+      "pois": 16,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-324": {
+      "file": "tiles/z025/134_-324.json.gz",
+      "bytes": 75024,
+      "buildings": 5665,
+      "pois": 35,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-323": {
+      "file": "tiles/z025/134_-323.json.gz",
+      "bytes": 67865,
+      "buildings": 3825,
+      "pois": 6,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-322": {
+      "file": "tiles/z025/134_-322.json.gz",
+      "bytes": 18940,
+      "buildings": 883,
+      "pois": 18,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-321": {
+      "file": "tiles/z025/134_-321.json.gz",
+      "bytes": 21182,
+      "buildings": 1620,
+      "pois": 20,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-320": {
+      "file": "tiles/z025/134_-320.json.gz",
+      "bytes": 19523,
+      "buildings": 988,
+      "pois": 11,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-319": {
+      "file": "tiles/z025/134_-319.json.gz",
+      "bytes": 6478,
+      "buildings": 11,
+      "pois": 1,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-318": {
+      "file": "tiles/z025/134_-318.json.gz",
+      "bytes": 20997,
+      "buildings": 211,
+      "pois": 13,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-317": {
+      "file": "tiles/z025/134_-317.json.gz",
+      "bytes": 101318,
+      "buildings": 19858,
+      "pois": 76,
+      "states": [
+        "SC"
+      ]
+    },
+    "134_-316": {
+      "file": "tiles/z025/134_-316.json.gz",
+      "bytes": 92943,
+      "buildings": 26146,
+      "pois": 217,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-329": {
+      "file": "tiles/z025/135_-329.json.gz",
+      "bytes": 18080,
+      "buildings": 90,
+      "pois": 6,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-328": {
+      "file": "tiles/z025/135_-328.json.gz",
+      "bytes": 19517,
+      "buildings": 421,
+      "pois": 10,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-327": {
+      "file": "tiles/z025/135_-327.json.gz",
+      "bytes": 41745,
+      "buildings": 626,
+      "pois": 29,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-326": {
+      "file": "tiles/z025/135_-326.json.gz",
+      "bytes": 69627,
+      "buildings": 5526,
+      "pois": 50,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-325": {
+      "file": "tiles/z025/135_-325.json.gz",
+      "bytes": 152056,
+      "buildings": 35835,
+      "pois": 292,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-324": {
+      "file": "tiles/z025/135_-324.json.gz",
+      "bytes": 58791,
+      "buildings": 3887,
+      "pois": 69,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-323": {
+      "file": "tiles/z025/135_-323.json.gz",
+      "bytes": 37181,
+      "buildings": 2540,
+      "pois": 12,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-322": {
+      "file": "tiles/z025/135_-322.json.gz",
+      "bytes": 59848,
+      "buildings": 38130,
+      "pois": 70,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-321": {
+      "file": "tiles/z025/135_-321.json.gz",
+      "bytes": 17706,
+      "buildings": 2217,
+      "pois": 11,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-320": {
+      "file": "tiles/z025/135_-320.json.gz",
+      "bytes": 18217,
+      "buildings": 882,
+      "pois": 33,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-319": {
+      "file": "tiles/z025/135_-319.json.gz",
+      "bytes": 16154,
+      "buildings": 178,
+      "pois": 9,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-318": {
+      "file": "tiles/z025/135_-318.json.gz",
+      "bytes": 69922,
+      "buildings": 284,
+      "pois": 8,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-317": {
+      "file": "tiles/z025/135_-317.json.gz",
+      "bytes": 79454,
+      "buildings": 3035,
+      "pois": 84,
+      "states": [
+        "SC"
+      ]
+    },
+    "135_-316": {
+      "file": "tiles/z025/135_-316.json.gz",
+      "bytes": 117972,
+      "buildings": 10866,
+      "pois": 90,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-330": {
+      "file": "tiles/z025/136_-330.json.gz",
+      "bytes": 20650,
+      "buildings": 2966,
+      "pois": 18,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-329": {
+      "file": "tiles/z025/136_-329.json.gz",
+      "bytes": 42977,
+      "buildings": 3021,
+      "pois": 61,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-328": {
+      "file": "tiles/z025/136_-328.json.gz",
+      "bytes": 24479,
+      "buildings": 447,
+      "pois": 12,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-327": {
+      "file": "tiles/z025/136_-327.json.gz",
+      "bytes": 38792,
+      "buildings": 596,
+      "pois": 12,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-326": {
+      "file": "tiles/z025/136_-326.json.gz",
+      "bytes": 98500,
+      "buildings": 3539,
+      "pois": 39,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-325": {
+      "file": "tiles/z025/136_-325.json.gz",
+      "bytes": 160244,
+      "buildings": 36678,
+      "pois": 267,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-324": {
+      "file": "tiles/z025/136_-324.json.gz",
+      "bytes": 197880,
+      "buildings": 48469,
+      "pois": 159,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-323": {
+      "file": "tiles/z025/136_-323.json.gz",
+      "bytes": 44201,
+      "buildings": 3224,
+      "pois": 40,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-322": {
+      "file": "tiles/z025/136_-322.json.gz",
+      "bytes": 15120,
+      "buildings": 5223,
+      "pois": 8,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-321": {
+      "file": "tiles/z025/136_-321.json.gz",
+      "bytes": 19755,
+      "buildings": 1005,
+      "pois": 21,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-320": {
+      "file": "tiles/z025/136_-320.json.gz",
+      "bytes": 46920,
+      "buildings": 2054,
+      "pois": 91,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-319": {
+      "file": "tiles/z025/136_-319.json.gz",
+      "bytes": 42627,
+      "buildings": 385,
+      "pois": 15,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-318": {
+      "file": "tiles/z025/136_-318.json.gz",
+      "bytes": 41227,
+      "buildings": 322,
+      "pois": 18,
+      "states": [
+        "SC"
+      ]
+    },
+    "136_-317": {
+      "file": "tiles/z025/136_-317.json.gz",
+      "bytes": 60116,
+      "buildings": 450,
+      "pois": 14,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-331": {
+      "file": "tiles/z025/137_-331.json.gz",
+      "bytes": 40139,
+      "buildings": 1686,
+      "pois": 32,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-330": {
+      "file": "tiles/z025/137_-330.json.gz",
+      "bytes": 31707,
+      "buildings": 968,
+      "pois": 31,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-329": {
+      "file": "tiles/z025/137_-329.json.gz",
+      "bytes": 38311,
+      "buildings": 750,
+      "pois": 34,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-328": {
+      "file": "tiles/z025/137_-328.json.gz",
+      "bytes": 30455,
+      "buildings": 859,
+      "pois": 52,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-327": {
+      "file": "tiles/z025/137_-327.json.gz",
+      "bytes": 29424,
+      "buildings": 1356,
+      "pois": 57,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-326": {
+      "file": "tiles/z025/137_-326.json.gz",
+      "bytes": 17638,
+      "buildings": 287,
+      "pois": 5,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-325": {
+      "file": "tiles/z025/137_-325.json.gz",
+      "bytes": 18846,
+      "buildings": 483,
+      "pois": 17,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-324": {
+      "file": "tiles/z025/137_-324.json.gz",
+      "bytes": 20679,
+      "buildings": 187,
+      "pois": 13,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-323": {
+      "file": "tiles/z025/137_-323.json.gz",
+      "bytes": 42847,
+      "buildings": 312,
+      "pois": 31,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-322": {
+      "file": "tiles/z025/137_-322.json.gz",
+      "bytes": 10358,
+      "buildings": 622,
+      "pois": 6,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-321": {
+      "file": "tiles/z025/137_-321.json.gz",
+      "bytes": 22473,
+      "buildings": 496,
+      "pois": 24,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-320": {
+      "file": "tiles/z025/137_-320.json.gz",
+      "bytes": 34738,
+      "buildings": 287,
+      "pois": 12,
+      "states": [
+        "SC"
+      ]
+    },
+    "137_-319": {
+      "file": "tiles/z025/137_-319.json.gz",
+      "bytes": 74470,
+      "buildings": 77,
+      "pois": 2,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-332": {
+      "file": "tiles/z025/138_-332.json.gz",
+      "bytes": 87271,
+      "buildings": 4598,
+      "pois": 162,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-331": {
+      "file": "tiles/z025/138_-331.json.gz",
+      "bytes": 77341,
+      "buildings": 5788,
+      "pois": 107,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-330": {
+      "file": "tiles/z025/138_-330.json.gz",
+      "bytes": 185053,
+      "buildings": 4664,
+      "pois": 120,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-329": {
+      "file": "tiles/z025/138_-329.json.gz",
+      "bytes": 78804,
+      "buildings": 5025,
+      "pois": 56,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-328": {
+      "file": "tiles/z025/138_-328.json.gz",
+      "bytes": 36785,
+      "buildings": 3707,
+      "pois": 8,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-327": {
+      "file": "tiles/z025/138_-327.json.gz",
+      "bytes": 28448,
+      "buildings": 809,
+      "pois": 28,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-326": {
+      "file": "tiles/z025/138_-326.json.gz",
+      "bytes": 9717,
+      "buildings": 85,
+      "pois": 5,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-325": {
+      "file": "tiles/z025/138_-325.json.gz",
+      "bytes": 31231,
+      "buildings": 910,
+      "pois": 25,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-324": {
+      "file": "tiles/z025/138_-324.json.gz",
+      "bytes": 47693,
+      "buildings": 889,
+      "pois": 33,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-323": {
+      "file": "tiles/z025/138_-323.json.gz",
+      "bytes": 20217,
+      "buildings": 213,
+      "pois": 16,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-322": {
+      "file": "tiles/z025/138_-322.json.gz",
+      "bytes": 11853,
+      "buildings": 113,
+      "pois": 5,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-321": {
+      "file": "tiles/z025/138_-321.json.gz",
+      "bytes": 29081,
+      "buildings": 421,
+      "pois": 6,
+      "states": [
+        "SC"
+      ]
+    },
+    "138_-320": {
+      "file": "tiles/z025/138_-320.json.gz",
+      "bytes": 51754,
+      "buildings": 145,
+      "pois": 23,
+      "states": [
+        "SC"
+      ]
+    },
+    "139_-332": {
+      "file": "tiles/z025/139_-332.json.gz",
+      "bytes": 54034,
+      "buildings": 2210,
+      "pois": 20,
+      "states": [
+        "SC"
+      ]
+    },
+    "139_-331": {
+      "file": "tiles/z025/139_-331.json.gz",
+      "bytes": 128496,
+      "buildings": 2631,
+      "pois": 96,
+      "states": [
+        "SC"
+      ]
+    },
+    "139_-330": {
+      "file": "tiles/z025/139_-330.json.gz",
+      "bytes": 425964,
+      "buildings": 61461,
+      "pois": 646,
+      "states": [
+        "SC"
+      ]
+    },
+    "139_-329": {
+      "file": "tiles/z025/139_-329.json.gz",
+      "bytes": 227884,
+      "buildings": 47691,
+      "pois": 210,
+      "states": [
+        "SC"
+      ]
+    },
+    "139_-328": {
+      "file": "tiles/z025/139_-328.json.gz",
+      "bytes": 141968,
+      "buildings": 49378,
+      "pois": 213,
+      "states": [
+        "SC"
+      ]
+    },
+    "139_-327": {
+      "file": "tiles/z025/139_-327.json.gz",
+      "bytes": 26972,
+      "buildings": 1088,
+      "pois": 3,
+      "states": [
+        "SC"
+      ]
+    },
+    "139_-326": {
+      "file": "tiles/z025/139_-326.json.gz",
+      "bytes": 17201,
+      "buildings": 310,
+      "pois": 4,
+      "states": [
+        "SC"
+      ]
+    },
+    "139_-325": {
+      "file": "tiles/z025/139_-325.json.gz",
+      "bytes": 67104,
+      "buildings": 3479,
+      "pois": 84,
+      "states": [
+        "SC"
       ]
     }
   }
