@@ -2,6 +2,8 @@ import {
   BOSTON_BOUNDS,
   CITY_OPTIONS,
   MAJOR_CITIES_BY_REGION,
+  MAX_CUSTOM_CHUNK_LAT_SPAN,
+  MAX_CUSTOM_CHUNK_LNG_SPAN,
   REGION_OPTIONS,
 } from './config'
 import { boundsCachePart, cachedRequest } from './apiCache'
@@ -1234,14 +1236,16 @@ const fetchMunicipalBoundaryAreas = async (
 export async function reverseGeocodeBounds(
   bounds: MapBounds,
   signal?: AbortSignal,
+  options: { includeBoundary?: boolean } = {},
 ): Promise<ReverseGeocodeResult | null> {
+  const includeBoundary = options.includeBoundary ?? false
   const center = centerForBounds(bounds)
-  const cacheKey = `revgeo-v2:${center.lat.toFixed(3)},${center.lng.toFixed(3)}:${(bounds.north - bounds.south).toFixed(2)}`
+  const cacheKey = `revgeo-v3:${includeBoundary ? 'b' : 'l'}:${center.lat.toFixed(3)},${center.lng.toFixed(3)}:${(bounds.north - bounds.south).toFixed(2)}`
 
   return cachedRequest<ReverseGeocodeResult | null>(cacheKey, async () => {
     let resolved: ReverseGeocodeResult | null = null
 
-    // 1. Primary: Nominatim reverse geocode with polygon_geojson=1
+    // 1. Primary: Nominatim reverse geocode (skip polygon_geojson for custom label-only lookups)
     try {
       const params = new URLSearchParams({
         format: 'jsonv2',
@@ -1249,8 +1253,10 @@ export async function reverseGeocodeBounds(
         lon: center.lng.toFixed(5),
         zoom: '12',
         addressdetails: '1',
-        polygon_geojson: '1',
       })
+      if (includeBoundary) {
+        params.set('polygon_geojson', '1')
+      }
       const response = await fetch(
         `https://nominatim.openstreetmap.org/reverse?${params.toString()}`,
         {
@@ -1273,12 +1279,13 @@ export async function reverseGeocodeBounds(
             addr.county
           if (locality) {
             const { countryCode, state } = resolveRegionFromAddress(addr)
-            const directAreas = data.geojson
-              ? filterMatchingBoundaryAreas(
-                  cityBoundaryAreasFromGeoJson(data.geojson, bounds),
-                  bounds,
-                )
-              : undefined
+            const directAreas =
+              includeBoundary && data.geojson
+                ? filterMatchingBoundaryAreas(
+                    cityBoundaryAreasFromGeoJson(data.geojson, bounds),
+                    bounds,
+                  )
+                : undefined
             resolved = {
               city: locality,
               state,
@@ -1331,9 +1338,8 @@ export async function reverseGeocodeBounds(
       return null
     }
 
-    // 3. If reverse call didn't return a municipal polygon, check preset municipal polygons first,
-    // then fetch simplified OSM polygon for the resolved city
-    if (!resolved.boundaryAreas) {
+    // 3. Only resolve municipal boundary polygons when explicitly requested
+    if (includeBoundary && !resolved.boundaryAreas) {
       const presetMatch = CITY_OPTIONS.find(
         (c) =>
           c.boundaryAreas &&
@@ -1362,7 +1368,31 @@ export async function reverseGeocodeBounds(
   })
 }
 
-export function buildCustomRegionCity(baseCity: CityConfig, bounds: MapBounds): CityConfig {
+export function clampCustomRegionBounds(bounds: MapBounds): {
+  bounds: MapBounds
+  wasClamped: boolean
+} {
+  const latSpan = bounds.north - bounds.south
+  const lngSpan = bounds.east - bounds.west
+  if (latSpan <= MAX_CUSTOM_CHUNK_LAT_SPAN && lngSpan <= MAX_CUSTOM_CHUNK_LNG_SPAN) {
+    return { bounds, wasClamped: false }
+  }
+  const center = centerForBounds(bounds)
+  const halfLat = Math.min(latSpan, MAX_CUSTOM_CHUNK_LAT_SPAN) * 0.5
+  const halfLng = Math.min(lngSpan, MAX_CUSTOM_CHUNK_LNG_SPAN) * 0.5
+  return {
+    bounds: {
+      south: center.lat - halfLat,
+      north: center.lat + halfLat,
+      west: center.lng - halfLng,
+      east: center.lng + halfLng,
+    },
+    wasClamped: true,
+  }
+}
+
+export function buildCustomRegionCity(baseCity: CityConfig, rawBounds: MapBounds): CityConfig {
+  const { bounds } = clampCustomRegionBounds(rawBounds)
   const center = centerForBounds(bounds)
   const overlapsBase = boundsIntersect(baseCity.bounds, bounds)
 
@@ -1375,6 +1405,7 @@ export function buildCustomRegionCity(baseCity: CityConfig, bounds: MapBounds): 
       state: '',
       city: 'Selected area',
       bounds,
+      boundaryAreas: undefined,
       center,
       scoreCenter: center,
       checkpoints: [
@@ -1404,6 +1435,7 @@ export function buildCustomRegionCity(baseCity: CityConfig, bounds: MapBounds): 
     state: baseCity.state,
     city: label,
     bounds,
+    boundaryAreas: undefined,
     center,
     scoreCenter: keepBaseCenter ? baseScoreCenter : center,
     checkpoints: cleanBase

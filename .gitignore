@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+/scripts/us-tile-builder/target/
 *.local
 boston-housing-map-*.png
 .codex/

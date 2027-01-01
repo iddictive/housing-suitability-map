@@ -28,6 +28,7 @@ import {
 } from './domain/i18n'
 import {
   buildCustomRegionCity,
+  clampCustomRegionBounds,
   findCityById,
   reverseGeocodeBounds,
   searchLocationQuery,
@@ -314,52 +315,48 @@ export default function App() {
 
   const activeRegionKey = selectedRegionBounds ? regionBoundsKey(selectedRegionBounds) : null
 
-  const activeRegionBoundaries = useMemo(() => {
-    if (
-      !selectedRegionBounds ||
-      !resolvedRegionMeta ||
-      resolvedRegionMeta.boundsKey !== activeRegionKey ||
-      !resolvedRegionMeta.boundaryAreas ||
-      resolvedRegionMeta.boundaryAreas.length === 0
-    ) {
-      return undefined
-    }
-    return resolvedRegionMeta.boundaryAreas
-  }, [activeRegionKey, resolvedRegionMeta, selectedRegionBounds])
-
+  // Custom drawn regions own their exact drawn bounds (softly feathered by the organic contour)
+  // and MUST NOT clip to a single reverse-geocoded municipal polygon.
   const activeCity = useMemo(() => {
     if (!selectedRegionBounds) return baseCity
-    const customCity = buildCustomRegionCity(baseCity, selectedRegionBounds)
-    if (!activeRegionBoundaries) return customCity
-    return {
-      ...customCity,
-      boundaryAreas: activeRegionBoundaries,
-    }
-  }, [activeRegionBoundaries, baseCity, selectedRegionBounds])
+    return buildCustomRegionCity(baseCity, selectedRegionBounds)
+  }, [baseCity, selectedRegionBounds])
 
-  // Display-enriched city for TopSearchBar / Inspector / Top Areas without re-triggering data fetch
+  const copy = useMemo(() => getCopy(language), [language])
+  const zoneData = useZoneData(activeCity)
+
+  // Effective city aligns scoring & scanner bounds with live-clamped fetch bounds when outside US chunks
+  const scoringCity = useMemo(() => {
+    const eb = zoneData.effectiveBounds
+    if (!eb || !activeCity.isCustomSelection) return activeCity
+    const same =
+      Math.abs(eb.south - activeCity.bounds.south) < 1e-4 &&
+      Math.abs(eb.north - activeCity.bounds.north) < 1e-4 &&
+      Math.abs(eb.west - activeCity.bounds.west) < 1e-4 &&
+      Math.abs(eb.east - activeCity.bounds.east) < 1e-4
+    return same ? activeCity : { ...activeCity, dataBounds: eb }
+  }, [activeCity, zoneData.effectiveBounds])
+
+  // Display-enriched city for TopSearchBar / Inspector / Top Areas / MapView without re-triggering data fetch
   const displayCity = useMemo(() => {
     if (
       !selectedRegionBounds ||
       !resolvedRegionMeta ||
       resolvedRegionMeta.boundsKey !== activeRegionKey
     ) {
-      return activeCity
+      return scoringCity
     }
     return {
-      ...activeCity,
+      ...scoringCity,
       city: resolvedRegionMeta.city,
       state: resolvedRegionMeta.state,
       countryCode: resolvedRegionMeta.countryCode,
-      checkpoints: activeCity.checkpoints.map((cp) => ({
+      checkpoints: scoringCity.checkpoints.map((cp) => ({
         ...cp,
         name: renameCustomCheckpoint(cp.name, resolvedRegionMeta.city),
       })),
     }
-  }, [activeCity, activeRegionKey, resolvedRegionMeta, selectedRegionBounds])
-
-  const copy = useMemo(() => getCopy(language), [language])
-  const zoneData = useZoneData(activeCity)
+  }, [scoringCity, activeRegionKey, resolvedRegionMeta, selectedRegionBounds])
 
   // Capability-gated criteria: hide & exclude empty optional datasets (e.g. empty registry)
   const effectiveCriteria = useMemo(
@@ -594,7 +591,7 @@ export default function App() {
     zoneData.buildingFootprints.length > 0 ||
     zoneData.residentialSeedGrid !== null
 
-  const spatialBuildKey = `${activeCity.id}|${activeCity.boundaryAreas?.length ?? 0}|${cellSizeMeters}|${zoneData.dataOrigin}|${zoneData.fetchedAt ?? ''}|${zoneData.pois.length}|${zoneData.crimeIncidents.length}|${zoneData.registryRiskPoints.length}|${zoneData.landPenaltyAreas.length}|${zoneData.noiseSegments.length}|${zoneData.noiseComplaints?.length ?? 0}|${zoneData.trafficSegments.length}|${zoneData.buildingFootprints.length}|${zoneData.residentialSeedGrid ? 1 : 0}|${zoneData.buildingDataMode}`
+  const spatialBuildKey = `${scoringCity.id}|${scoringCity.dataBounds ? regionBoundsKey(scoringCity.dataBounds) : ''}|${scoringCity.boundaryAreas?.length ?? 0}|${cellSizeMeters}|${zoneData.dataOrigin}|${zoneData.fetchedAt ?? ''}|${zoneData.pois.length}|${zoneData.crimeIncidents.length}|${zoneData.registryRiskPoints.length}|${zoneData.landPenaltyAreas.length}|${zoneData.noiseSegments.length}|${zoneData.noiseComplaints?.length ?? 0}|${zoneData.trafficSegments.length}|${zoneData.buildingFootprints.length}|${zoneData.residentialSeedGrid ? 1 : 0}|${zoneData.buildingDataMode}`
 
   const isComputingField = hasSpatialSignals && settledBuildKey !== spatialBuildKey
 
@@ -611,7 +608,7 @@ export default function App() {
 
     client
       .buildField({
-        city: activeCity,
+        city: scoringCity,
         cellSizeMeters,
         criteria: effectiveCriteriaRef.current,
         poisByCategory,
@@ -631,7 +628,7 @@ export default function App() {
         if (buildSeqRef.current !== seq) return
         hasBuiltFieldRef.current = true
         setField(result.field)
-        setFieldCityId(activeCity.id)
+        setFieldCityId(scoringCity.id)
         setCheckpointScores(result.checkpointScores)
         setSettledBuildKey(spatialBuildKey)
         analyzeSelectedPointNow(
@@ -647,7 +644,7 @@ export default function App() {
         }
       })
   }, [
-    activeCity,
+    scoringCity,
     analyzeSelectedPointNow,
     cellSizeMeters,
     getOrCreateScoringClient,
@@ -899,9 +896,10 @@ export default function App() {
   }, [copy.status.drawHint, dismissToast, isMobile, showToast])
 
   const handleSelectRegion = useCallback(
-    (bounds: MapBounds) => {
+    (rawBounds: MapBounds) => {
       revGeoAbortRef.current?.abort()
       dismissToast()
+      const { bounds, wasClamped } = clampCustomRegionBounds(rawBounds)
       const boundsKey = regionBoundsKey(bounds)
       setResolvedRegionMeta(null)
       setSelectedRegionBounds(bounds)
@@ -913,10 +911,20 @@ export default function App() {
         lng: (bounds.west + bounds.east) / 2,
       })
 
-      // Resolve real place name asynchronously without re-triggering data fetch
+      if (wasClamped) {
+        showToast(
+          language === 'ru'
+            ? 'Область ограничена максимальным размером (~80 км) для стабильной загрузки'
+            : 'Selection capped to max scan size (~80 km) for reliable loading',
+          'neutral',
+          3800,
+        )
+      }
+
+      // Resolve display place name asynchronously (label-only; never clips custom bounds to one town)
       const controller = new AbortController()
       revGeoAbortRef.current = controller
-      reverseGeocodeBounds(bounds, controller.signal)
+      reverseGeocodeBounds(bounds, controller.signal, { includeBoundary: false })
         .then((place) => {
           if (controller.signal.aborted || !place) return
           setResolvedRegionMeta({
@@ -924,14 +932,13 @@ export default function App() {
             city: place.city,
             state: place.state,
             countryCode: place.countryCode,
-            boundaryAreas: place.boundaryAreas,
           })
         })
         .catch(() => {
           // Keep clean neutral fallback label if reverse geocoder unavailable
         })
     },
-    [dismissToast],
+    [dismissToast, language, showToast],
   )
 
   const handleClearRegion = useCallback(() => {

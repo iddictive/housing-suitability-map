@@ -1307,8 +1307,28 @@ const computeCoverageMask = (
     }
   }
 
-  // Gentle spatial feathering of habitable eligibility so 100m cell edges dissolve smoothly
-  const smoothedElig = separableGaussianBlur(rawEligible, cols, rows, 2, 0.95)
+  // Gentle spatial feathering of habitable eligibility so 100m cell edges dissolve smoothly,
+  // plus soft organic EDT fade around ALL non-water non-residential zones (industrial, parks,
+  // airports, rail yards, cemeteries) so their raster perimeter dissolves softly into curved cutouts.
+  const smoothedElig = separableGaussianBlur(rawEligible, cols, rows, 2, 1.15)
+  const nonWaterExclusionSeed = new Uint8Array(cellCount)
+  for (let i = 0; i < cellCount; i += 1) {
+    if (noGoMaskByCell[i] || (overlayExclusionMaskByCell[i] && !waterMaskByCell[i])) {
+      nonWaterExclusionSeed[i] = 1
+    }
+  }
+  const distSqNoGo = computeSquaredDistanceTransform(nonWaterExclusionSeed, cols, rows)
+  const noGoFeatherMeters = Math.max(130, cellSizeMeters * 1.45)
+  const ngs1 = (bounds.south * 91.3 + bounds.west * 157.1) % (Math.PI * 2)
+  const ngs2 = (bounds.north * 67.9 - bounds.east * 119.7) % (Math.PI * 2)
+  const noGoOrganicFade = (idx: number, x: number, y: number): number => {
+    const dist = Math.sqrt(distSqNoGo[idx]) * cellSizeMeters
+    if (dist >= noGoFeatherMeters + 35) return 1
+    const wobble =
+      22 * Math.sin(x * 0.0085 + y * 0.006 + ngs1) +
+      14 * Math.cos(x * 0.0052 - y * 0.0092 + ngs2)
+    return smoothstep(0, noGoFeatherMeters, dist + wobble)
+  }
   const coverageMask = new Float32Array(cellCount)
   const halfCell = cellSizeMeters * 0.5
   const minSpan = Math.min(widthMeters, heightMeters)
@@ -1467,7 +1487,7 @@ const computeCoverageMask = (
           outerFade = smoothstep(0, bboxFeatherMeters, Math.min(Math.min(x, widthMeters - x), distY))
         }
 
-        const edgeFade = Math.min(boundaryFade, outerFade)
+        const edgeFade = Math.min(boundaryFade, outerFade) * noGoOrganicFade(i, x, y)
         const baseAlpha =
           rawEligible[i] > 0
             ? clamp(smoothedElig[i] * 1.18, 0.25, 1)
@@ -1498,7 +1518,7 @@ const computeCoverageMask = (
       }
 
       const x = col * cellSizeMeters + halfCell
-      const edgeFade = organicFadeAt(x, y)
+      const edgeFade = organicFadeAt(x, y) * noGoOrganicFade(i, x, y)
       const baseAlpha =
         rawEligible[i] > 0
           ? clamp(smoothedElig[i] * 1.18, 0.25, 1)
@@ -2215,12 +2235,13 @@ export class ScoringEngine {
       }
     }
 
+    const parkVectorCutouts: BboxIndexedPolygon[] = []
     for (let i = 0; i < poisByCategory.parks.length; i += 1) {
       const park = poisByCategory.parks[i]
       if (!park.points || park.points.length < 3 || (park.areaSqm ?? 0) < 6_000) continue
       const indexed = toBboxIndexedPolygon({ points: park.points })
       if (indexed) {
-        overlayExclusionAreas.push(indexed)
+        parkVectorCutouts.push(indexed)
         const pPts = indexed.points.map(project)
         projectedExclusionAreas.push({
           points: pPts,
@@ -2315,7 +2336,7 @@ export class ScoringEngine {
     }
 
     // Only erase strict physical uninhabitable polygons (airport/rail-yard/cemetery) + non-residential industrial/parking
-    const noGoOverlayAreas: BboxIndexedPolygon[] = []
+    const noGoOverlayAreas: BboxIndexedPolygon[] = [...parkVectorCutouts]
     for (let i = 0; i < landPenaltyAreas.length; i += 1) {
       const area = landPenaltyAreas[i]
       const effMax = effectiveLandMaxScore(area.kind, area.maxScore)

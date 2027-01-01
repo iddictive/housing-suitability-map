@@ -189,11 +189,21 @@ export const RESOLUTION_OPTIONS = [50, 100, 150, 200] as const
 export const DEFAULT_OVERLAY_OPACITY = 0.52
 export const CRIME_RADIUS_METERS = 220
 export const REGISTRY_RISK_RADIUS_METERS = 350
-export const API_CACHE_VERSION = 'housing-score-v26'
+export const API_CACHE_VERSION = 'housing-score-v27'
 export const API_CACHE_TTL_MS = 1000 * 60 * 60 * 24
 export const API_CACHE_STALE_TTL_MS = 1000 * 60 * 60 * 24 * 7
 export const ZONE_SNAPSHOT_TTL_MS = 1000 * 60 * 60 * 24
 export const BOSTON_SEED_V2_PATH = 'data/boston-seed.v2.json'
+export const US_CHUNKS_BASE_URLS = [
+  'https://raw.githubusercontent.com/iddictive/housing-suitability-map/us-data',
+  'https://cdn.jsdelivr.net/gh/iddictive/housing-suitability-map@us-data',
+] as const
+export const US_CHUNK_GRID_LAT_DEG = 0.25
+export const US_CHUNK_GRID_LNG_DEG = 0.25
+export const MAX_CUSTOM_CHUNK_LAT_SPAN = 0.72
+export const MAX_CUSTOM_CHUNK_LNG_SPAN = 0.92
+export const MAX_CUSTOM_LIVE_LAT_SPAN = 0.24
+export const MAX_CUSTOM_LIVE_LNG_SPAN = 0.3
 export const MAJOR_ROAD_HARD_NOISE_METERS = 30
 export const MAJOR_ROAD_SOFT_NOISE_METERS = 180
 export const RAIL_HARD_NOISE_METERS = 45

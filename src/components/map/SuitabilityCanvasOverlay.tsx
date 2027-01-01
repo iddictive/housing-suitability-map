@@ -379,24 +379,107 @@ function traceRing(
   context.closePath()
 }
 
+/**
+ * Traces a closed polygon with gentle deterministic edge undulation on long straight sides
+ * and C1-smooth midpoint quadratic splines so non-residential cutouts dissolve organically
+ * instead of looking like hard scissor-cut rectangles.
+ */
+function traceOrganicRing(
+  context: CanvasRenderingContext2D,
+  ring: ReadonlyArray<{ lat: number; lng: number }>,
+  toX: (lng: number) => number,
+  toY: (lat: number) => number,
+  seed: number,
+  waveScalePx: number,
+): void {
+  const n = ring.length
+  if (n < 3) {
+    return
+  }
+
+  const ptsX: number[] = []
+  const ptsY: number[] = []
+
+  for (let i = 0; i < n; i += 1) {
+    const a = ring[i]
+    const b = ring[(i + 1) % n]
+    const ax = toX(a.lng)
+    const ay = toY(a.lat)
+    const bx = toX(b.lng)
+    const by = toY(b.lat)
+
+    ptsX.push(ax)
+    ptsY.push(ay)
+
+    const dx = bx - ax
+    const dy = by - ay
+    const segLen = Math.hypot(dx, dy)
+    if (waveScalePx > 0.5 && segLen > 24) {
+      const steps = Math.min(4, Math.max(1, Math.floor(segLen / 38)))
+      const nx = -dy / segLen
+      const ny = dx / segLen
+      const amp = Math.min(waveScalePx, segLen * 0.14)
+      for (let s = 1; s <= steps; s += 1) {
+        const t = s / (steps + 1)
+        const envelope = Math.sin(t * Math.PI)
+        const phase = seed * 1.7 + i * 2.31 + s * 1.97
+        const wave = (Math.sin(phase) * 0.65 + Math.cos(phase * 1.73 + seed) * 0.35) * amp * envelope
+        ptsX.push(ax + dx * t + nx * wave)
+        ptsY.push(ay + dy * t + ny * wave)
+      }
+    }
+  }
+
+  const m = ptsX.length
+  if (m < 3) {
+    return
+  }
+
+  const startMidX = (ptsX[m - 1] + ptsX[0]) * 0.5
+  const startMidY = (ptsY[m - 1] + ptsY[0]) * 0.5
+  context.moveTo(startMidX, startMidY)
+
+  for (let i = 0; i < m; i += 1) {
+    const next = (i + 1) % m
+    const midX = (ptsX[i] + ptsX[next]) * 0.5
+    const midY = (ptsY[i] + ptsY[next]) * 0.5
+    context.quadraticCurveTo(ptsX[i], ptsY[i], midX, midY)
+  }
+
+  context.closePath()
+}
+
 function traceBboxPolygon(
   context: CanvasRenderingContext2D,
   area: BboxIndexedPolygon,
   toX: (lng: number) => number,
   toY: (lat: number) => number,
+  organicWavePx = 0,
 ): void {
   if (area.points.length < 3) {
     return
   }
 
   context.beginPath()
-  traceRing(context, area.points, toX, toY)
-
-  const holes = area.holes
-  if (holes && holes.length > 0) {
-    for (let h = 0; h < holes.length; h += 1) {
-      if (holes[h].length >= 3) {
-        traceRing(context, holes[h], toX, toY)
+  if (organicWavePx > 0) {
+    const seed = (area.bbox.south * 131.7 + area.bbox.west * 97.3) % (Math.PI * 2)
+    traceOrganicRing(context, area.points, toX, toY, seed, organicWavePx)
+    const holes = area.holes
+    if (holes && holes.length > 0) {
+      for (let h = 0; h < holes.length; h += 1) {
+        if (holes[h].length >= 3) {
+          traceOrganicRing(context, holes[h], toX, toY, seed + h * 1.13, organicWavePx * 0.6)
+        }
+      }
+    }
+  } else {
+    traceRing(context, area.points, toX, toY)
+    const holes = area.holes
+    if (holes && holes.length > 0) {
+      for (let h = 0; h < holes.length; h += 1) {
+        if (holes[h].length >= 3) {
+          traceRing(context, holes[h], toX, toY)
+        }
       }
     }
   }
@@ -408,6 +491,7 @@ function erasePolygonList(
   context: CanvasRenderingContext2D,
   areas: readonly BboxIndexedPolygon[],
   proj: ViewportProjection,
+  organicWavePx = 0,
 ): void {
   for (let i = 0; i < areas.length; i += 1) {
     const area = areas[i]
@@ -419,7 +503,7 @@ function erasePolygonList(
     if (wPx < proj.minFeaturePx && hPx < proj.minFeaturePx) {
       continue
     }
-    traceBboxPolygon(context, area, proj.toX, proj.toY)
+    traceBboxPolygon(context, area, proj.toX, proj.toY, organicWavePx)
   }
 }
 
@@ -517,24 +601,47 @@ function drawVectorCutouts(
     toY: (lat: number) => drawY + (mercNorth - mercatorY(lat)) * scaleY,
   }
 
-  // 1. Vector water, park/open-space & non-residential no-go polygon cutouts
-  //    (fast bbox-culled, no 2,500 cliff; cleanly reveals basemap runways/industrial zones
-  //    without floating unmasked shards outside the feathered coverageMask)
-  if (field.overlayExclusionAreas.length > 0 || field.noGoOverlayAreas.length > 0) {
+  // 1a. Water & coastline cutouts: faithful shoreline with subtle smooth spline + 3px softness
+  if (field.overlayExclusionAreas.length > 0) {
     context.save()
     context.globalCompositeOperation = 'destination-out'
     context.fillStyle = '#000000'
-    erasePolygonList(context, field.overlayExclusionAreas, proj)
-    erasePolygonList(context, field.noGoOverlayAreas, proj)
+    if (!isInteracting) {
+      context.shadowColor = 'rgba(0, 0, 0, 0.92)'
+      context.shadowBlur = 3
+    }
+    erasePolygonList(context, field.overlayExclusionAreas, proj, 1.2)
+    context.restore()
+  }
+
+  // 1b. Non-residential land zones (industrial, rail yards, airports, cemeteries, large parks):
+  //     organic midpoint-spline curves + subtle edge undulation + velvety feathered dissolve
+  //     so non-residential boundaries never look like sharp scissor-cut polygons.
+  if (field.noGoOverlayAreas.length > 0) {
+    context.save()
+    context.globalCompositeOperation = 'destination-out'
+    context.fillStyle = 'rgba(0, 0, 0, 0.92)'
+    if (!isInteracting) {
+      const featherPx = Math.min(14, Math.max(7, (zoom - 8.5) * 1.8))
+      context.shadowColor = 'rgba(0, 0, 0, 0.92)'
+      context.shadowBlur = featherPx
+    }
+    const wavePx = Math.min(8, Math.max(3.5, (zoom - 9.5) * 1.35))
+    erasePolygonList(context, field.noGoOverlayAreas, proj, wavePx)
     context.restore()
   }
 
   // 2. Vector water line cutouts
   eraseExclusionLines(context, field.overlayExclusionLines, 'water', proj)
 
-  // 3. Vector road surface cutouts when zoomed into street detail
+  // 3. Softly feathered expressway cutouts when zoomed into street detail
   if (!isInteracting && zoom >= ROAD_CUTOUT_MIN_ZOOM) {
+    context.save()
+    context.globalAlpha = 0.8
+    context.shadowColor = 'rgba(0, 0, 0, 0.85)'
+    context.shadowBlur = 4
     eraseExclusionLines(context, field.overlayExclusionLines, 'road', proj)
+    context.restore()
   }
 }
 

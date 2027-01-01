@@ -232,6 +232,8 @@ export type ZoneDataState = {
   buildingDataMode: BuildingDataMode
   buildingTotalCount: number
   buildingIsCapped: boolean
+  /** Actual bounds covered by the loaded dataset (equals targetBounds unless live Overpass clamped a wide uncached draw). */
+  effectiveBounds: MapBounds | null
   dataOrigin: DataOrigin
   fetchedAt: string | null
   isLoading: boolean

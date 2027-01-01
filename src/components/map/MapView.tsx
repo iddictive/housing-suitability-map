@@ -1642,7 +1642,7 @@ export function MapView({
         ]}
         className="housing-map"
         maxZoom={18}
-        minZoom={10}
+        minZoom={4}
         scrollWheelZoom
         style={{ width: '100%', height: '100%' }}
         zoomControl={false}
@@ -1679,8 +1679,8 @@ export function MapView({
 
         <RegionScanOverlay
           active={isDataUpdating}
-          boundaryAreas={city.boundaryAreas}
-          bounds={selectedRegionBounds ?? city.bounds}
+          boundaryAreas={hasCustomRegion ? undefined : city.boundaryAreas}
+          bounds={city.dataBounds ?? selectedRegionBounds ?? city.bounds}
           isCustomSelection={hasCustomRegion}
           theme={theme}
         />

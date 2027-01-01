@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { FALLBACK_POIS, INITIAL_LOAD_STAGES } from '../domain/config'
+import {
+  FALLBACK_POIS,
+  INITIAL_LOAD_STAGES,
+  MAX_CUSTOM_LIVE_LAT_SPAN,
+  MAX_CUSTOM_LIVE_LNG_SPAN,
+} from '../domain/config'
 import { boundsCachePart, readZoneSnapshot, writeZoneSnapshot } from '../domain/apiCache'
+import { loadUsChunksForBounds } from '../domain/chunkStore'
+import { centerForBounds } from '../domain/geo'
 import {
   canServeFromBostonSeed,
   fetchBuildingFootprints,
@@ -25,6 +32,7 @@ import type {
   LoadStage,
   LoadStageId,
   MainDataSnapshot,
+  MapBounds,
   UseZoneDataResult,
   ZoneDataState,
 } from '../domain/types'
@@ -54,6 +62,7 @@ const createInitialState = (): ZoneDataState => ({
   buildingDataMode: 'loading',
   buildingTotalCount: 0,
   buildingIsCapped: false,
+  effectiveBounds: null,
   dataOrigin: 'seed',
   fetchedAt: null,
   isLoading: true,
@@ -158,7 +167,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       buildings: BuildingDataSnapshot | null,
       origin: DataOrigin,
       fetchedAt: string | null,
-      options: { isRefreshing?: boolean; error?: string | null } = {},
+      options: { isRefreshing?: boolean; error?: string | null; effectiveBounds?: MapBounds } = {},
     ) => {
       if (signal.aborted) return
       const stageStatus = origin === 'live' ? 'live' : 'cached'
@@ -178,6 +187,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
         buildingDataMode: buildings ? buildings.buildingDataMode : 'loading',
         buildingTotalCount: buildings?.buildingTotalCount ?? 0,
         buildingIsCapped: buildings?.buildingIsCapped ?? false,
+        effectiveBounds: options.effectiveBounds ?? activeBounds,
         dataOrigin: origin,
         fetchedAt,
         isLoading: false,
@@ -188,9 +198,26 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       })
     }
 
-    const fetchBuildingsOnly = async (force: boolean) => {
+    const clampBoundsForLiveOverpass = (b: typeof activeBounds) => {
+      const latSpan = b.north - b.south
+      const lngSpan = b.east - b.west
+      if (latSpan <= MAX_CUSTOM_LIVE_LAT_SPAN && lngSpan <= MAX_CUSTOM_LIVE_LNG_SPAN) {
+        return b
+      }
+      const center = centerForBounds(b)
+      const halfLat = Math.min(latSpan, MAX_CUSTOM_LIVE_LAT_SPAN) * 0.5
+      const halfLng = Math.min(lngSpan, MAX_CUSTOM_LIVE_LNG_SPAN) * 0.5
+      return {
+        south: center.lat - halfLat,
+        north: center.lat + halfLat,
+        west: center.lng - halfLng,
+        east: center.lng + halfLng,
+      }
+    }
+
+    const fetchBuildingsOnly = async (force: boolean, queryBounds = activeBounds) => {
       try {
-        const result = await fetchBuildingFootprints(signal, activeBounds, force)
+        const result = await fetchBuildingFootprints(signal, queryBounds, force)
         if (signal.aborted) return
 
         const snapshot: BuildingDataSnapshot = {
@@ -202,7 +229,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
           buildingIsCapped: result.isCapped,
         }
 
-        await writeZoneSnapshot('buildings', activeCity, snapshot, activeBounds)
+        await writeZoneSnapshot('buildings', activeCity, snapshot, queryBounds)
         if (signal.aborted) return
 
         setState((prev) => ({
@@ -247,10 +274,12 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       fallbackMain: MainDataSnapshot | null,
       fallbackBuildings: BuildingDataSnapshot | null,
     ) => {
-      const wantCrime = supportsBostonCrimeData(activeCity, activeBounds)
-      const wantNoiseComplaints = supportsNoiseComplaintsData(activeBounds)
-      const wantTraffic = supportsMassDotTrafficData(activeCity, activeBounds)
-      const wantRegistry = supportsLocalRegistryRiskData(activeCity, activeBounds)
+      const liveBounds = clampBoundsForLiveOverpass(activeBounds)
+      const wasLiveClamped = boundsCachePart(liveBounds) !== boundsCachePart(activeBounds)
+      const wantCrime = supportsBostonCrimeData(activeCity, liveBounds)
+      const wantNoiseComplaints = supportsNoiseComplaintsData(liveBounds)
+      const wantTraffic = supportsMassDotTrafficData(activeCity, liveBounds)
+      const wantRegistry = supportsLocalRegistryRiskData(activeCity, liveBounds)
 
       const initialStages: Record<LoadStageId, LoadStage> = {
         osm: { label: 'OSM', status: 'loading' },
@@ -278,6 +307,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
           buildingDataMode: 'loading',
           buildingTotalCount: 0,
           buildingIsCapped: false,
+          effectiveBounds: liveBounds,
           dataOrigin: 'live',
           fetchedAt: null,
           isLoading: true,
@@ -310,7 +340,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
         }))
       }
 
-      const poisPromise = fetchPois(signal, activeBounds, force).then(
+      const poisPromise = fetchPois(signal, liveBounds, force).then(
         (pois) => {
           markProgress('osm', {
             label: 'OSM',
@@ -325,7 +355,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
         },
       )
 
-      const masksPromise = fetchNoiseAndLandMasks(signal, activeBounds, force).then(
+      const masksPromise = fetchNoiseAndLandMasks(signal, liveBounds, force).then(
         (masks) => {
           markProgress('noise', {
             label: 'Noise',
@@ -344,7 +374,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       )
 
       const crimePromise = wantCrime
-        ? fetchCrimeIncidents(signal, activeBounds, force).then(
+        ? fetchCrimeIncidents(signal, liveBounds, force).then(
             (incidents) => {
               markProgress('crime', {
                 label: 'Crime',
@@ -364,7 +394,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
           })
 
       const registryPromise = wantRegistry
-        ? fetchRegistryRiskPoints(signal, activeBounds, force).then(
+        ? fetchRegistryRiskPoints(signal, liveBounds, force).then(
             (points) => {
               markProgress('registry', {
                 label: 'Registry',
@@ -384,7 +414,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
           })
 
       const trafficPromise = wantTraffic
-        ? fetchTrafficSegments(signal, activeBounds, force).then(
+        ? fetchTrafficSegments(signal, liveBounds, force).then(
             (segments) => {
               markProgress('traffic', {
                 label: 'Traffic',
@@ -414,7 +444,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
           )
 
       const noiseComplaintsPromise = wantNoiseComplaints
-        ? fetchNoiseComplaints(signal, activeBounds, force).catch(() => [])
+        ? fetchNoiseComplaints(signal, liveBounds, force).catch(() => [])
         : Promise.resolve([])
 
       const [poisRes, masksRes, crimeRes, registryRes, trafficRes, noiseComplaintsRes] =
@@ -507,7 +537,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
       const nowIso = new Date().toISOString()
 
       if (!allLiveFailed) {
-        await writeZoneSnapshot('main', activeCity, mainSnapshot, activeBounds)
+        await writeZoneSnapshot('main', activeCity, mainSnapshot, liveBounds)
       }
 
       if (signal.aborted) return
@@ -525,15 +555,18 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
           : 'Live map data is temporarily unavailable.'
         : anyCriticalFailed
           ? 'Some live layers were unavailable — showing available data.'
-          : null
+          : wasLiveClamped
+            ? 'Wide uncached area: loaded central live window (~26 km). Precomputed US chunks load wider regions.'
+            : null
 
       applySnapshotState(mainSnapshot, fallbackBuildings, origin, nowIso, {
         isRefreshing: false,
         error: errorMessage,
+        effectiveBounds: liveBounds,
       })
 
       // Fetch buildings asynchronously after main layers settle (keeps Overpass responsive)
-      await fetchBuildingsOnly(force)
+      await fetchBuildingsOnly(force, liveBounds)
     }
 
     const execute = async () => {
@@ -592,7 +625,7 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
         return
       }
 
-      // 3. Zero-network instant cold start from precomputed Boston v2 seed
+      // 3. Instant zero-Overpass load from local Boston v2 seed (when strictly inside Greater Boston)
       if (canServeFromBostonSeed(activeBounds)) {
         const seed = await loadBostonSeedV2(signal)
         if (signal.aborted) return
@@ -608,9 +641,17 @@ export function useZoneData(city: CityConfig): UseZoneDataResult {
             : sliceBuildingSnapshotToBounds(seed.buildings, activeBounds)
 
           applySnapshotState(main, buildings, 'seed', seed.generatedAt)
-          // STOP HERE: ZERO external Overpass / Crime / MassDOT / Registry calls on cold start!
           return
         }
+      }
+
+      // 3b. Instant zero-Overpass multi-tile load from GitHub US chunks (`us-data` branch)
+      // Covers wide selections across Greater Boston suburbs, NYC, CA, DC, and all built US states!
+      const usChunks = await loadUsChunksForBounds(activeBounds, signal)
+      if (signal.aborted) return
+      if (usChunks) {
+        applySnapshotState(usChunks.main, usChunks.buildings, 'seed', usChunks.generatedAt)
+        return
       }
 
       // 4. Uncached city: check stale IDB snapshot so user sees data immediately while refreshing
